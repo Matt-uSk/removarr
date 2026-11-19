@@ -8,6 +8,15 @@
   <b>Nettoyez votre bibliothèque média — un clic pour supprimer films, séries, torrents et fichiers.</b>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Matt-uSk/removarr/releases/latest"><img src="https://img.shields.io/github/v/release/Matt-uSk/removarr?label=Version&color=2ea44f" alt="Release"></a>
+  <a href="https://github.com/Matt-uSk/removarr/stargazers"><img src="https://img.shields.io/github/stars/Matt-uSk/removarr?label=%C3%89toiles&color=f5a623&logo=github&logoColor=white" alt="Stars"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/Docker-pr%C3%AAt-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Historique-voir-6f42c1" alt="Changelog"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licence-MIT-0075ca" alt="MIT"></a>
+  <a href="https://ko-fi.com/mattusk"><img src="https://img.shields.io/badge/Ko--fi-Offrir%20un%20caf%C3%A9-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
+</p>
+
 ---
 
 > [!IMPORTANT]
@@ -226,6 +235,10 @@ Monter un volume sur `/data` :
 Voir [CHANGELOG.md](CHANGELOG.md) pour l'historique complet des versions.
 
 ---
+
+## Soutenir le projet
+
+Removarr est gratuit. S'il vous rend service, vous pouvez m'offrir un café sur **[Ko-fi](https://ko-fi.com/mattusk)** ☕ — merci !
 
 ## Licence
 

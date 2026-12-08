@@ -49,7 +49,7 @@
 
 ### Integrations
 - **Radarr** / **Sonarr** — library management + file deletion
-- **qBittorrent** — torrent + file deletion (compatible with v5.2.0+)
+- **qBittorrent** — torrent + file deletion, API key authentication on v5.2.0+ (username/password still supported)
 - **Plex** — library filter and sort (connect with your Plex token)
 - **TMDB** — HD posters + alternate title matching
 - **Seerr / Overseerr** — automatic request cleanup on delete
@@ -69,11 +69,13 @@
 
 ### Security
 - **Setup wizard** creates admin account on first launch
-- Username + password configurable from Settings (stored as SHA-256 hash)
+- Username + password required at setup, changeable in Settings (salted scrypt/PBKDF2 hash)
+- Login protection: 5 failed attempts per IP → 15 min lockout
 - All API keys and tokens **encrypted at rest** (Fernet/AES-128-CBC) in `settings.json`
-- IP whitelist (CIDR support)
+- IP whitelist (CIDR support; `X-Forwarded-For` only trusted with `TRUST_PROXY=true`)
 - All sensitive fields masked with eye toggle in the UI
-- Setup endpoints locked after initial configuration (prevents SSRF)
+- Setup endpoints locked after initial configuration (prevents SSRF and account takeover)
+- All titles and torrent names HTML-escaped in the UI
 - Basic security review performed against known *arr stack vulnerabilities
 
 ---
@@ -107,19 +109,19 @@ services:
     volumes:
       - removarr-data:/data    # settings, TMDB cache, posters
     environment:
-      - SECRET_KEY=your_random_string   # optional but recommended — openssl rand -hex 32
+      - SECRET_KEY=your_random_string   # optional — auto-generated in /data/secret_key if not set
 
 volumes:
   removarr-data:
 ```
 
-> **Note**: `SECRET_KEY` is used to encrypt API keys at rest and sign sessions. If not set, a random one is generated on each restart (which invalidates sessions and encrypted keys). Set it once and keep it.
+> **Note**: `SECRET_KEY` encrypts API keys at rest and signs sessions. If you don't set it, Removarr generates one on first launch and keeps it in `/data/secret_key`, so it survives restarts and rebuilds as long as the `/data` volume is kept.
 
 ### First launch
 
 1. Open `http://<your-ip>:5999`
 2. The setup wizard appears with 3 steps:
-   - **Step 1** — Create admin account (username + password)
+   - **Step 1** — Create admin account (username + password, 8 characters minimum)
    - **Step 2** — Configure Radarr, Sonarr, qBittorrent (with live connection test)
    - **Step 3** — Optional services: TMDB (posters), Seerr (requests), Tautulli (watch history), Plex (library filter)
 3. Done — you're logged in and the library loads
@@ -140,14 +142,16 @@ All settings can also be passed as env vars (useful for automation). The setup w
 |---|---|
 | `RADARR_URL` / `RADARR_API_KEY` | Radarr connection |
 | `SONARR_URL` / `SONARR_API_KEY` | Sonarr connection |
-| `QBIT_URL` / `QBIT_USERNAME` / `QBIT_PASSWORD` | qBittorrent connection |
+| `QBIT_URL` / `QBIT_API_KEY` | qBittorrent connection with API key (v5.2.0+, recommended) |
+| `QBIT_USERNAME` / `QBIT_PASSWORD` | qBittorrent username/password (older versions) |
 | `TMDB_API_KEY` | TMDB API key or Bearer v4 token |
 | `SEERR_URL` / `SEERR_API_KEY` | Seerr/Overseerr connection |
 | `TAUTULLI_URL` / `TAUTULLI_API_KEY` | Tautulli connection |
 | `PLEX_URL` / `PLEX_TOKEN` | Plex connection (for library filter) |
 | `REMOVARR_PASSWORD` | Login password (fallback if not set via UI) |
 | `REMOVARR_ALLOWED_IPS` | IP whitelist, e.g. `192.168.0.0/24,10.0.0.1` |
-| `SECRET_KEY` | Encryption + session key |
+| `SECRET_KEY` | Encryption + session key (auto-generated in `/data/secret_key` if not set) |
+| `TRUST_PROXY` | `true` to trust `X-Forwarded-For` — only behind a reverse proxy you control |
 | `CACHE_FILE` | TMDB cache path (default: `/data/tmdb_cache.json`) |
 
 ---
@@ -158,20 +162,22 @@ All settings can also be passed as env vars (useful for automation). The setup w
 
 | Data | Method | Reversible |
 |---|---|---|
-| Removarr password | SHA-256 hash | No (compare only) |
+| Removarr password | Salted hash (werkzeug scrypt/PBKDF2) | No (compare only) |
 | API keys, tokens & service passwords | Fernet encryption (AES-128-CBC) | Yes (decrypted at runtime) |
 
 All sensitive data in `/data/settings.json` is either hashed or encrypted. Nothing is stored in plain text.
 
-The encryption key is derived from `SECRET_KEY`. If you change or lose it, re-enter your API keys in Settings.
+The encryption key is derived from `SECRET_KEY`. If you change or lose it, re-enter your API keys in Settings. Passwords stored with the old unsalted SHA-256 format (before v1.7.0) are upgraded automatically at your next login.
 
 ### Security measures
 
 - Authentication with username/password (configurable in setup wizard or Settings)
 - IP whitelist support (CIDR ranges)
+- Login rate limiting and constant-time comparisons
 - All sensitive fields masked in the UI with eye toggle
 - Settings API never returns actual values — only `••••••••` placeholders
-- Setup endpoints (`/api/setup/*`) locked after initial configuration to prevent abuse
+- Setup endpoints (`/api/setup/*`) locked after initial configuration, even for settings created by older versions or a corrupted settings file
+- The "Test" button never sends a stored key to a URL different from the saved one
 - Basic review performed against the [Huntarr security vulnerability checklist](https://github.com/rfsbraz/huntarr-security-review)
 
 ---

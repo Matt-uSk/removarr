@@ -378,7 +378,7 @@
       <div class="field">
         <label>Mot de passe</label>
         <div class="secret-wrap">
-          <input type="password" id="s-password" placeholder="Choisir un mot de passe" autocomplete="new-password">
+          <input type="password" id="s-password" placeholder="8 caractères minimum" autocomplete="new-password">
           <button type="button" class="toggle-eye" onclick="toggleEye('s-password', this)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
@@ -482,6 +482,16 @@
             </button>
           </div>
         </div>
+      </div>
+      <div class="field">
+        <label>Clé API (qBittorrent 5.2+, recommandé)</label>
+        <div class="secret-wrap">
+          <input type="password" id="s-qbit-key" placeholder="qbt_…">
+          <button type="button" class="toggle-eye" onclick="toggleEye('s-qbit-key', this)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
+        <div class="field-hint">Si renseignée, elle remplace l'utilisateur et le mot de passe. Options → WebUI → API Key.</div>
       </div>
       <div class="test-inline">
         <button class="test-btn" onclick="testSetup('qbit')">Tester</button>
@@ -630,7 +640,12 @@ function goStep(n) {
     if (currentStep === 1) {
       const pw = document.getElementById('s-password').value;
       const pw2 = document.getElementById('s-password2').value;
-      if (pw && pw !== pw2) {
+      if (pw.length < 8) {
+        document.getElementById('pw-match-hint').textContent = '⚠ Mot de passe obligatoire (8 caractères minimum)';
+        document.getElementById('pw-match-hint').style.color = 'var(--accent)';
+        return;
+      }
+      if (pw !== pw2) {
         document.getElementById('pw-match-hint').textContent = '⚠ Les mots de passe ne correspondent pas';
         document.getElementById('pw-match-hint').style.color = 'var(--accent)';
         return;
@@ -686,6 +701,7 @@ async function testSetup(service) {
     payload.url = document.getElementById('s-qbit-url').value;
     payload.username = document.getElementById('s-qbit-user').value;
     payload.password = document.getElementById('s-qbit-pass').value;
+    payload.api_key = document.getElementById('s-qbit-key').value;
   } else if (service === 'tmdb') {
     payload.api_key = document.getElementById('s-tmdb-key').value;
   } else if (service === 'seerr') {
@@ -735,6 +751,7 @@ async function finishSetup() {
     qbit_url:       document.getElementById('s-qbit-url').value,
     qbit_username:  document.getElementById('s-qbit-user').value,
     qbit_password:  document.getElementById('s-qbit-pass').value,
+    qbit_api_key:   document.getElementById('s-qbit-key').value,
     tmdb_api_key:   document.getElementById('s-tmdb-key').value,
     seerr_url:      document.getElementById('s-seerr-url').value,
     seerr_api_key:  document.getElementById('s-seerr-key').value,

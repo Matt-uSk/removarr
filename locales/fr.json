@@ -162,10 +162,11 @@
   "scan_what": "Posters · Torrents · Historique",
   "toast_timeout": "Timeout — le serveur ne répond pas",
   "filter_no_torrent": "Masquer sans torrent",
-  "settings_auth_placeholder": "Laisser vide pour désactiver",
-  "settings_auth_hint": "Définir un mot de passe pour activer la page de connexion",
+  "settings_auth_placeholder": "Nouveau mot de passe (8 caractères min.)",
+  "settings_auth_hint": "Laisser vide pour garder le mot de passe actuel",
   "sort_added_desc": "Ajout récent ↓",
   "sort_added_asc": "Ajout ancien ↑",
   "filter_all_libraries": "Toutes bibliothèques",
-  "sort_library": "Bibliothèque"
+  "sort_library": "Bibliothèque",
+  "settings_field_qbit_apikey": "Clé API (5.2+, remplace user/mdp)"
 }

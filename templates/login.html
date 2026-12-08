@@ -131,7 +131,7 @@
       <input type="text" id="username" name="username" autofocus autocomplete="username" placeholder="admin" style="margin-bottom:16px">
       <label for="password">Password</label>
       <input type="password" id="password" name="password" autocomplete="current-password" placeholder="••••••••">
-      <div class="error-msg">{% if error %}Incorrect username or password.{% endif %}</div>
+      <div class="error-msg">{% if error == "locked" %}Too many failed attempts. Try again in 15 minutes.{% elif error %}Incorrect username or password.{% endif %}</div>
       <button type="submit">Sign in</button>
     </form>
   </div>

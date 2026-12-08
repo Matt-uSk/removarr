@@ -4,6 +4,41 @@ All notable changes to Removarr are documented here.
 
 ---
 
+## v1.7.0 (2026-12-08)
+
+Full review of the project: security hardening, safer torrent matching, qBittorrent API key.
+
+**Safety**
+- Torrent matching is now strict: the release name must **start** with the title, followed by the year (movies) or a season tag / year / "saison" / "complete" (series). Fixes false positives such as the series "Lost" matching a `…-LOST` release group, or "Dark" matching "The Dark Knight" — which could delete unrelated files
+- Torrents and files are no longer deleted if Radarr/Sonarr refused the deletion
+
+**Security**
+- Setup can no longer be reopened without authentication (settings from versions before 1.4, or a corrupted settings file, keep it locked)
+- A password (8+ characters) is now required in the setup wizard; clearing the field in Settings no longer disables authentication
+- Passwords stored with a salted hash (werkzeug scrypt/PBKDF2); legacy SHA-256 hashes are upgraded at next login
+- Login: empty username rejected, constant-time comparisons, 5 failures per IP → 15 min lockout, no more open redirect via `?next=`
+- `X-Forwarded-For` is only trusted with `TRUST_PROXY=true` (it could be spoofed to bypass the IP whitelist)
+- All titles, torrent names, trackers and Seerr data are HTML-escaped in the UI (XSS)
+- The Settings "Test" button never sends a stored secret to a URL other than the saved one
+- Settings API only accepts known keys
+- Removed the `/api/seerr/debug` endpoint and the unused CORS layer
+- Session cookie set to `HttpOnly` + `SameSite=Lax`; `settings.json` written with `0600` permissions
+
+**Reliability**
+- `SECRET_KEY` auto-generated once and kept in `/data/secret_key` (no more lost settings after a restart)
+- `settings.json` written atomically (temp file + rename)
+- TMDB network/server errors are no longer cached forever (missing posters now retry)
+- Plex libraries matched by TMDB/TVDB id instead of title (localized titles, same film in several libraries)
+- Tautulli watch history matched on the exact title only ("Lost" no longer gets "Lost in Translation" stats)
+
+**Features**
+- qBittorrent 5.2+ API key authentication (Bearer), in setup wizard, settings and env (`QBIT_API_KEY`); username/password still supported
+
+**Maintenance**
+- Dependencies updated: Flask 3.1.2, requests 2.32.5, gunicorn 23.0.0; flask-cors removed
+- Docker: healthcheck, `.dockerignore`, `docker-compose.yml` aligned with the README, full `docker-compose.example.yml`
+- Locale template synced with all keys
+
 ## v1.6.0 (2026-05-17)
 
 **Features**

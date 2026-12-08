@@ -162,10 +162,11 @@
   "scan_what": "Posters · Torrents · Watch history",
   "toast_timeout": "Timeout — server not responding",
   "filter_no_torrent": "Hide no torrent",
-  "settings_auth_placeholder": "Leave empty to disable",
-  "settings_auth_hint": "Set a password to enable the login page",
+  "settings_auth_placeholder": "New password (8 characters min.)",
+  "settings_auth_hint": "Leave empty to keep the current password",
   "sort_added_desc": "Recently added ↓",
   "sort_added_asc": "Oldest added ↑",
   "filter_all_libraries": "All libraries",
-  "sort_library": "Library"
+  "sort_library": "Library",
+  "settings_field_qbit_apikey": "API key (5.2+, replaces user/password)"
 }

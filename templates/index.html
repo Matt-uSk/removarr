@@ -1726,6 +1726,13 @@ let libraryFilter = 'all';
 let pageSize = (() => { try { return parseInt(localStorage.getItem('removarr_pagesize')) || 50; } catch(e) { return 50; } })();
 
 // ─── Utils ────────────────────────────────────────────────────
+// Escape untrusted text (titles, torrent names, trackers…) before putting it in HTML
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Torrent hashes are hex: strip anything else before using them in ids / onclick
+function safeHash(h) { return String(h ?? '').replace(/[^a-fA-F0-9]/g, ''); }
+
 function formatSize(bytes) {
   if (!bytes) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -1945,7 +1952,7 @@ async function enrichMedia(mediaList) {
           allMedia[idx].tmdb_id = allMedia[idx].tmdb_id || e.tmdb_id;
           if (e.last_watched !== undefined) allMedia[idx].last_watched = e.last_watched;
           if (e.play_count   !== undefined) allMedia[idx].play_count   = e.play_count;
-          if (e.library_name) allMedia[idx].library_name = e.library_name;
+          if (e.library_names) { allMedia[idx].library_names = e.library_names; allMedia[idx].library_name = e.library_name; }
           // Update card in DOM
           const card = document.querySelector(`[data-key="${e.type}-${e.id}"]`);
           if (card && e.poster) {
@@ -2127,7 +2134,7 @@ function getFiltered() {
   }
   // Library filter
   if (libraryFilter !== 'all') {
-    list = list.filter(m => m.library_name === libraryFilter);
+    list = list.filter(m => (m.library_names || []).includes(libraryFilter));
   }
   list.sort((a, b) => {
     switch(sortMode) {
@@ -2286,16 +2293,16 @@ function renderGrid() {
     card.dataset.key = key;
 
     const posterInner = m.poster
-      ? `<img class="card-poster" src="${m.poster}" alt="${m.title}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+      ? `<img class="card-poster" src="${esc(m.poster)}" alt="${esc(m.title)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
          <div class="card-poster-placeholder" style="display:none">
            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
              <rect x="3" y="3" width="18" height="18" rx="2"/>
-           </svg>${m.title}
+           </svg>${esc(m.title)}
          </div>`
       : `<div class="card-poster-placeholder">
            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
              <rect x="3" y="3" width="18" height="18" rx="2"/>
-           </svg>${m.title}
+           </svg>${esc(m.title)}
          </div>`;
     const watchBadge = watchBadgeHtml(m);
     const torrentBadge = m.torrent_count > 0
@@ -2313,7 +2320,7 @@ function renderGrid() {
       <div class="card-type-badge ${m.type}">${m.type === 'movie' ? t('card_type_movie') : t('card_type_series')}</div>
       ${torrentBadge}
       <div class="card-info">
-        <div class="card-title" title="${m.title}">${m.title}</div>
+        <div class="card-title" title="${esc(m.title)}">${esc(m.title)}</div>
         <div class="card-meta">
           <span>${extraMeta}</span>
           <span class="card-size">${formatSize(m.size)}</span>
@@ -2396,7 +2403,7 @@ function renderListView(list) {
     row.dataset.key = key;
 
     const thumb = m.poster
-      ? `<img class="list-thumb" src="${m.poster}" alt="${m.title}" loading="lazy" onerror="this.style.display='none'">`
+      ? `<img class="list-thumb" src="${esc(m.poster)}" alt="${esc(m.title)}" loading="lazy" onerror="this.style.display='none'">`
       : `<div class="list-thumb-placeholder"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/></svg></div>`;
 
     const wl = watchLabelForList(m);
@@ -2408,7 +2415,7 @@ function renderListView(list) {
         ${isSelected ? '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
       </div>
       ${thumb}
-      <span class="list-title" title="${m.title}">${m.title}</span>
+      <span class="list-title" title="${esc(m.title)}">${esc(m.title)}</span>
       <span class="list-meta">${m.type === 'movie' ? t('card_type_movie') : t('card_type_series')}</span>
       <span class="list-meta">${m.year || '—'}</span>
       <span class="list-meta">${formatSize(m.size)}</span>
@@ -2488,7 +2495,7 @@ async function openDeleteModal() {
       ${items.map(m => `
         <div class="delete-item">
           <span class="card-type-badge ${m.type}" style="position:static;flex-shrink:0">${m.type==='movie'?t('card_type_movie'):t('card_type_series')}</span>
-          <span class="delete-item-title">${m.title}${m.year?` (${m.year})`:''}</span>
+          <span class="delete-item-title">${esc(m.title)}${m.year?` (${m.year})`:''}</span>
           <span class="delete-item-meta">${formatSize(m.size)}</span>
         </div>`).join('')}
     </div>
@@ -2530,8 +2537,8 @@ async function openDeleteModal() {
     preview.innerHTML = `<div class="torrent-info-title">${t('modal_torrents_to_delete', {n: allTorrents.length})}</div>
       ${allTorrents.slice(0, 8).map(tor => `
         <div class="torrent-row">
-          <span class="torrent-name">${tor.name}</span>
-          <span class="torrent-cat">${tor.category || tor.tags || '—'}</span>
+          <span class="torrent-name">${esc(tor.name)}</span>
+          <span class="torrent-cat">${esc(tor.category || tor.tags || '—')}</span>
           <span style="color:var(--yellow);flex-shrink:0">${formatSize(tor.size)}</span>
         </div>`).join('')}
       ${allTorrents.length > 8 ? `<div style="color:var(--text-dim);font-size:10px;padding-top:6px">${t('modal_torrents_more', {n: allTorrents.length-8})}</div>` : ''}`;
@@ -2564,7 +2571,7 @@ async function confirmDelete() {
       ${items.map(m => `
         <div class="progress-item" id="prog-${mediaKey(m)}">
           <span class="progress-icon loading" id="icon-${mediaKey(m)}">↻</span>
-          <span style="flex:1;font-size:12px">${m.title}</span>
+          <span style="flex:1;font-size:12px">${esc(m.title)}</span>
           <span id="status-${mediaKey(m)}" style="color:var(--text-dim);font-size:10px">${t('progress_pending')}</span>
         </div>`).join('')}
     </div>`;
@@ -2649,9 +2656,9 @@ function openTorrentPanel(event, key) {
   // Poster
   const posterWrap = document.getElementById('tp-poster-wrap');
   if (media.poster) {
-    posterWrap.innerHTML = `<img class="tp-poster" src="${media.poster}" alt="${media.title}">`;
+    posterWrap.innerHTML = `<img class="tp-poster" src="${esc(media.poster)}" alt="${esc(media.title)}">`;
   } else {
-    posterWrap.innerHTML = `<div class="tp-poster-placeholder">${media.title}</div>`;
+    posterWrap.innerHTML = `<div class="tp-poster-placeholder">${esc(media.title)}</div>`;
   }
 
   // Body loading
@@ -2705,11 +2712,11 @@ function renderTorrentList(torrents) {
   body.innerHTML = torrents.map(tor => {
     const sl = stateLabel(tor.state);
     const trackerBadges = (tor.trackers || []).map(tr =>
-      `<span class="t-tracker">${tr}</span>`).join('');
-    return `<div class="torrent-item" id="titem-${tor.hash}">
+      `<span class="t-tracker">${esc(tr)}</span>`).join('');
+    return `<div class="torrent-item" id="titem-${safeHash(tor.hash)}">
       <div class="torrent-item-top">
-        <span class="torrent-name">${tor.name}</span>
-        <button class="torrent-del-btn" onclick="deleteSingleTorrent('${tor.hash}')">
+        <span class="torrent-name">${esc(tor.name)}</span>
+        <button class="torrent-del-btn" onclick="deleteSingleTorrent('${safeHash(tor.hash)}')">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
           </svg> ${t('torrent_panel_remove')}
@@ -2866,13 +2873,13 @@ async function loadSeerrRequests(tmdbId, mediaType) {
       const color = statusColors[req.status] || 'var(--text-dim)';
       const date = req.created_at ? new Date(req.created_at).toLocaleDateString(navigator.language || 'fr') : '';
       const seasons = req.seasons?.length ? ` · S${req.seasons.map(s=>String(s).padStart(2,'0')).join(', S')}` : '';
-      return `<div class="seerr-request-item" id="sreq-${req.id}">
-        <div class="seerr-status-dot ${req.status}"></div>
+      return `<div class="seerr-request-item" id="sreq-${Number(req.id)}">
+        <div class="seerr-status-dot ${esc(req.status)}"></div>
         <div class="seerr-request-info">
-          <div class="seerr-request-status" style="color:${color}">${req.status}</div>
-          <div class="seerr-request-meta">${req.requested_by}${seasons}${date ? ' · '+date : ''}</div>
+          <div class="seerr-request-status" style="color:${color}">${esc(req.status)}</div>
+          <div class="seerr-request-meta">${esc(req.requested_by)}${seasons}${date ? ' · '+date : ''}</div>
         </div>
-        <button class="seerr-del-btn" onclick="deleteSeerrRequest(${req.id})">
+        <button class="seerr-del-btn" onclick="deleteSeerrRequest(${Number(req.id)})">
           ${t('torrent_panel_delete_request')}
         </button>
       </div>`;

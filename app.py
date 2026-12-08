@@ -1,5 +1,4 @@
 from flask import Flask, jsonify, request, render_template, session, redirect, url_for, abort
-from flask_cors import CORS
 from cryptography.fernet import Fernet
 import requests
 import re
@@ -13,16 +12,52 @@ import secrets
 import time
 import unicodedata
 import base64
+import hmac
+from urllib.parse import urlparse
+from werkzeug.security import generate_password_hash, check_password_hash
 
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.7.0"
 
-app = Flask(__name__)
-app.config["TEMPLATES_AUTO_RELOAD"] = True
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-CORS(app)
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 logger.info(f"Removarr v{APP_VERSION} starting")
+
+
+def _load_or_create_secret_key():
+    """
+    SECRET_KEY from env if set. Otherwise generate one ONCE and keep it in
+    /data/secret_key, so sessions and encrypted API keys survive restarts.
+    """
+    env_key = os.environ.get("SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    path = os.path.join(DATA_DIR, "secret_key")
+    try:
+        if os.path.exists(path):
+            with open(path) as f:
+                key = f.read().strip()
+            if key:
+                return key
+        os.makedirs(DATA_DIR, exist_ok=True)
+        key = secrets.token_hex(32)
+        with open(path, "w") as f:
+            f.write(key)
+        os.chmod(path, 0o600)
+        logger.info("Generated a persistent SECRET_KEY in /data/secret_key")
+        return key
+    except Exception as e:
+        logger.warning(f"Could not persist SECRET_KEY ({e}) — using a temporary one, "
+                       "settings encryption will not survive a restart")
+        return secrets.token_hex(32)
+
+
+app = Flask(__name__)
+app.config["TEMPLATES_AUTO_RELOAD"] = True
+app.config["SECRET_KEY"] = _load_or_create_secret_key()
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 
 # ─── Encryption for sensitive fields ─────────────────────────────────────────
@@ -33,7 +68,7 @@ _fernet = Fernet(_fernet_key)
 
 # Fields that are encrypted at rest in settings.json
 ENCRYPTED_FIELDS = {
-    "radarr_api_key", "sonarr_api_key", "qbit_password",
+    "radarr_api_key", "sonarr_api_key", "qbit_password", "qbit_api_key",
     "tmdb_api_key", "seerr_api_key", "tautulli_api_key", "plex_token",
 }
 
@@ -100,11 +135,18 @@ def _get_allowed_ips():
             logger.warning(f"Invalid IP/CIDR in REMOVARR_ALLOWED_IPS: {part}")
     return networks if networks else None
 
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+
 def _get_client_ip():
-    """Get real client IP, respecting X-Forwarded-For if behind proxy."""
-    forwarded = request.headers.get("X-Forwarded-For", "").split(",")
-    if forwarded and forwarded[0].strip():
-        return forwarded[0].strip()
+    """
+    Client IP. X-Forwarded-For is only trusted when TRUST_PROXY=true (i.e. Removarr
+    sits behind a reverse proxy you control) — otherwise anyone could spoof it to
+    bypass the IP whitelist.
+    """
+    if TRUST_PROXY:
+        forwarded = request.headers.get("X-Forwarded-For", "").split(",")
+        if forwarded and forwarded[0].strip():
+            return forwarded[0].strip()
     return request.remote_addr or "127.0.0.1"
 
 def _ip_allowed():
@@ -119,7 +161,67 @@ def _ip_allowed():
         return False
 
 def _hash_password(pw):
-    return hashlib.sha256(pw.encode()).hexdigest()
+    """Salted, slow hash (werkzeug scrypt/pbkdf2)."""
+    return generate_password_hash(pw)
+
+_LEGACY_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+def _verify_password(submitted):
+    """
+    Check a submitted password against the configured one.
+    Handles: werkzeug hash (current), legacy unsalted SHA-256 (auto-upgraded on
+    success), and REMOVARR_PASSWORD env var (plain text). Constant-time compares.
+    """
+    global _runtime_settings
+    stored = _runtime_settings.get("removarr_password_hash", "").strip()
+    if stored:
+        if _LEGACY_SHA256_RE.match(stored):
+            ok = hmac.compare_digest(hashlib.sha256(submitted.encode()).hexdigest(), stored)
+            if ok:
+                upgraded = dict(_runtime_settings)
+                upgraded["removarr_password_hash"] = _hash_password(submitted)
+                if save_settings(upgraded):
+                    _runtime_settings = upgraded
+                    logger.info("Upgraded legacy password hash")
+            return ok
+        try:
+            return check_password_hash(stored, submitted)
+        except Exception:
+            return False
+    env_pw = os.environ.get("REMOVARR_PASSWORD", "").strip()
+    if env_pw:
+        return hmac.compare_digest(submitted.encode(), env_pw.encode())
+    return False
+
+# ─── Login rate limiting (in memory, per IP) ─────────────────────────────────
+_LOGIN_MAX_FAILS = 5
+_LOGIN_WINDOW    = 15 * 60
+_login_fails = {}
+_login_lock  = threading.Lock()
+
+def _login_blocked(ip):
+    now = time.time()
+    with _login_lock:
+        fails = [t for t in _login_fails.get(ip, []) if now - t < _LOGIN_WINDOW]
+        _login_fails[ip] = fails
+        return len(fails) >= _LOGIN_MAX_FAILS
+
+def _login_failed(ip):
+    with _login_lock:
+        _login_fails.setdefault(ip, []).append(time.time())
+
+def _login_succeeded(ip):
+    with _login_lock:
+        _login_fails.pop(ip, None)
+
+def _safe_next(url):
+    """Only allow local redirects after login (no open redirect)."""
+    if not url:
+        return None
+    p = urlparse(url)
+    if p.scheme or p.netloc or not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return None
+    return url
 
 def _auth_required():
     """Return True if auth is enabled."""
@@ -145,25 +247,39 @@ def _check_access():
 
 # ─── Settings (override env vars at runtime) ──────────────────────────────────
 
-SETTINGS_FILE = "/data/settings.json"
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 _settings_lock = threading.Lock()
+_settings_corrupt = False
 
 def load_settings():
-    """Load settings from disk, fallback to env vars."""
+    """Load settings from disk. A corrupt file is flagged (never treated as 'no setup')."""
+    global _settings_corrupt
     try:
         if os.path.exists(SETTINGS_FILE):
             with open(SETTINGS_FILE, "r") as f:
                 return json.load(f)
     except Exception as e:
-        logger.warning(f"Could not load settings: {e}")
+        _settings_corrupt = True
+        logger.error(f"Could not load settings ({e}) — setup stays locked; fix or delete {SETTINGS_FILE}")
     return {}
 
 def save_settings(data):
+    """Atomic write: temp file + rename, so a crash never leaves a half-written file."""
+    global _settings_corrupt
     try:
         os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
         with _settings_lock:
-            with open(SETTINGS_FILE, "w") as f:
+            with open(tmp, "w") as f:
                 json.dump(data, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, SETTINGS_FILE)
+            try:
+                os.chmod(SETTINGS_FILE, 0o600)
+            except Exception:
+                pass
+        _settings_corrupt = False
         return True
     except Exception as e:
         logger.warning(f"Could not save settings: {e}")
@@ -185,7 +301,8 @@ def get_sonarr_url():     return _cfg("sonarr_url",     "SONARR_URL",     "http:
 def get_sonarr_key():     return _cfg("sonarr_api_key", "SONARR_API_KEY", "")
 def get_qbit_url():       return _cfg("qbit_url",       "QBIT_URL",       "http://localhost:8080")
 def get_qbit_username():  return _cfg("qbit_username",  "QBIT_USERNAME",  "admin")
-def get_qbit_password():  return _cfg("qbit_password",  "QBIT_PASSWORD",  "adminadmin")
+def get_qbit_password():  return _cfg("qbit_password",  "QBIT_PASSWORD",  "")
+def get_qbit_api_key():   return _cfg("qbit_api_key",   "QBIT_API_KEY",   "")
 def get_tmdb_key():       return _cfg("tmdb_api_key",   "TMDB_API_KEY",   "")
 def get_seerr_url():      return _cfg("seerr_url",      "SEERR_URL",      "")
 def get_seerr_key():      return _cfg("seerr_api_key",  "SEERR_API_KEY",  "")
@@ -237,9 +354,14 @@ def fetch_tmdb_data(media_id, media_type):
             return _tmdb_cache[cache_key]
     result = {"poster": None, "titles": []}
     key = get_tmdb_key().strip('"').strip("'")
+    cacheable = False
     try:
         if media_type == "movie":
             r = _tmdb_get(f"https://api.themoviedb.org/3/movie/{media_id}?api_key={key}&append_to_response=alternative_titles&language=fr-FR")
+            if r.status_code == 404:
+                cacheable = True
+                raise LookupError("not found on TMDB")
+            r.raise_for_status()
             data = r.json()
             result["poster"] = f"https://image.tmdb.org/t/p/w300{data['poster_path']}" if data.get("poster_path") else None
             titles = set()
@@ -250,6 +372,7 @@ def fetch_tmdb_data(media_id, media_type):
             result["titles"] = [t for t in titles if t]
         else:
             r = _tmdb_get(f"https://api.themoviedb.org/3/find/{media_id}?api_key={key}&external_source=tvdb_id")
+            r.raise_for_status()
             tv_list = r.json().get("tv_results", [])
             if tv_list:
                 tv = tv_list[0]
@@ -259,14 +382,20 @@ def fetch_tmdb_data(media_id, media_type):
                 titles = set()
                 titles.add(tv.get("name", "").lower())
                 titles.add(tv.get("original_name", "").lower())
-                for t in r2.json().get("results", []):
-                    titles.add(t.get("title", "").lower())
+                if r2.ok:
+                    for t in r2.json().get("results", []):
+                        titles.add(t.get("title", "").lower())
                 result["titles"] = [t for t in titles if t]
+        cacheable = True
+    except LookupError:
+        pass
     except Exception as e:
-        logger.warning(f"TMDB fetch failed for {cache_key}: {e}")
-    with _tmdb_lock:
-        _tmdb_cache[cache_key] = result
-    _save_cache()
+        # Don't log the URL: it may contain the API key
+        logger.warning(f"TMDB fetch failed for {cache_key}: {type(e).__name__} — will retry later")
+    if cacheable:
+        with _tmdb_lock:
+            _tmdb_cache[cache_key] = result
+        _save_cache()
     return result
 
 # ─── Poster cache (serve posters as local files) ──────────────────────────────
@@ -302,109 +431,139 @@ def _slugify(s):
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
+_LEADING_TAG_RE = re.compile(r'^\s*(?:[\[\(\{][^\]\)\}]*[\]\)\}]|www\.\S+)\s*[-_.:|]*\s*', re.I)
+_YEAR_RE   = re.compile(r'^(19|20)\d{2}$')
+_SEASON_RE = re.compile(r'^(s\d{1,2}(e\d{1,3})?|\d{1,2}x\d{1,3})$')
+_SERIES_MARKERS = {"season", "saison", "seasons", "saisons", "complete", "integrale", "integral", "intégrale"}
+
+def _clean_release_name(name):
+    """Strip leading tags like '[Site.com] - ' or '(Group)' from a release name."""
+    prev = None
+    while prev != name:
+        prev = name
+        name = _LEADING_TAG_RE.sub("", name, count=1)
+    return name
+
 def _prepare_torrents(all_torrents):
-    """Pre-compute slugs and word-sets for all torrents. Call once per request."""
+    """Pre-compute tokens for all torrents. Call once per request."""
     result = []
     for t in all_torrents:
-        name = t.get("name") or ""
-        slug = _slugify(name)
-        result.append({
-            **t,
-            "_slug": slug,
-            "_words": frozenset(slug.split()),
-        })
+        tokens = _slugify(_clean_release_name(t.get("name") or "")).split()
+        result.append({**t, "_tokens": tokens})
     return result
 
 def _build_word_index(prepared_torrents):
-    """Build inverted index: word → set of torrent indices for fast candidate lookup."""
+    """Index torrents by the first token of their (cleaned) name: titles always come first."""
     idx = {}
     for i, t in enumerate(prepared_torrents):
-        for w in t["_words"]:
-            if w not in idx:
-                idx[w] = set()
-            idx[w].add(i)
+        if t["_tokens"]:
+            idx.setdefault(t["_tokens"][0], []).append(i)
     return idx
+
+def _title_matches(title_tokens, tokens, year):
+    """
+    Strict match: the release name must START with the title, and what follows
+    the title must look like a release marker:
+      - movies: a year (equal to the media's year) within the next 4 tokens
+      - series: end of name, a season/episode tag (S01, S01E02, 1x02), a year,
+                or a word like 'saison' / 'complete' / 'integrale'
+    This avoids matching 'Lost' against 'Movie.2025.1080p-LOST' or 'Lost in Space'.
+    """
+    n = len(title_tokens)
+    if tokens[:n] != title_tokens:
+        return False
+    rest = tokens[n:]
+    if year:
+        for tok in rest[:4]:
+            if _YEAR_RE.match(tok):
+                return tok == str(year)
+        return False
+    if not rest:
+        return True
+    nxt = rest[0]
+    return bool(_SEASON_RE.match(nxt) or _YEAR_RE.match(nxt) or nxt in _SERIES_MARKERS)
 
 def find_matching_torrents(title, year=None, all_torrents=None, alt_titles=None, _word_index=None):
     if all_torrents is None:
         all_torrents = get_qbit_torrents()
-
-    # Support both raw and pre-prepared torrent lists
-    if all_torrents and "_slug" not in all_torrents[0]:
+    if all_torrents and "_tokens" not in all_torrents[0]:
         all_torrents = _prepare_torrents(all_torrents)
-
-    # Build word index if not provided
     if _word_index is None:
         _word_index = _build_word_index(all_torrents)
 
-    # Pre-slugify all search titles
-    search_slugs = [_slugify(title)]
-    if alt_titles:
-        search_slugs.extend(_slugify(t) for t in alt_titles if t)
-    search_slugs = [s for s in search_slugs if s and len(s) >= 3]
-
-    year_str = str(year) if year else None
-    seen_hashes = set()
-    matches = []
-
-    for search_slug in search_slugs:
-        title_words = search_slug.split()
-
-        # Strategy 1: word-based lookup via inverted index (fast)
-        if len(title_words) >= 2:
-            # Intersect candidate sets for each word
-            candidate_sets = [_word_index.get(w) for w in title_words]
-            if all(s is not None for s in candidate_sets):
-                candidates = candidate_sets[0]
-                for s in candidate_sets[1:]:
-                    candidates = candidates & s
-                for i in candidates:
-                    t = all_torrents[i]
-                    h = t.get("hash", "")
-                    if h in seen_hashes:
-                        continue
-                    if year_str and year_str not in t.get("name", ""):
-                        continue
-                    matches.append(t)
-                    seen_hashes.add(h)
-
-        # Strategy 2: substring search (fallback, slower but catches partial matches)
-        for i, t in enumerate(all_torrents):
+    searches = [title] + [t for t in (alt_titles or []) if t]
+    seen_slugs, seen_hashes, matches = set(), set(), []
+    for raw in searches:
+        slug = _slugify(raw)
+        if len(slug) < 2 or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+        title_tokens = slug.split()
+        for i in _word_index.get(title_tokens[0], ()):
+            t = all_torrents[i]
             h = t.get("hash", "")
             if h in seen_hashes:
                 continue
-            if search_slug in t["_slug"]:
-                if year_str and year_str not in t.get("name", ""):
-                    continue
+            if _title_matches(title_tokens, t["_tokens"], year):
                 matches.append(t)
                 seen_hashes.add(h)
-
     return matches
 
 # ─── qBittorrent ──────────────────────────────────────────────────────────────
 
 qbit_session = requests.Session()
 
+def _qbit_auth_headers(api_key=None):
+    """qBittorrent >= 5.2.0 API key (Bearer). Stateless: no cookie, no login."""
+    key = api_key if api_key is not None else get_qbit_api_key()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+def _qbit_login_ok(r):
+    # qBit < 5.2.0 returns 200 "Ok.", qBit >= 5.2.0 returns 204 with empty body
+    return r.status_code in (200, 204) and r.text.strip() != "Fails."
+
+def qbit_check(url, username="", password="", api_key=""):
+    """Test qBittorrent credentials (API key preferred, username/password otherwise)."""
+    url = url.rstrip("/")
+    if api_key:
+        r = requests.get(f"{url}/api/v2/app/version", headers=_qbit_auth_headers(api_key), timeout=5)
+        return r.status_code == 200, r.status_code
+    r = requests.post(f"{url}/api/v2/auth/login",
+                      data={"username": username, "password": password}, timeout=5)
+    return _qbit_login_ok(r), r.status_code
+
 def qbit_login():
+    """Open a session (username/password), or just verify the API key."""
     try:
+        if get_qbit_api_key():
+            r = qbit_session.get(f"{get_qbit_url()}/api/v2/app/version",
+                                 headers=_qbit_auth_headers(), timeout=5)
+            return r.status_code == 200
         r = qbit_session.post(f"{get_qbit_url()}/api/v2/auth/login",
                               data={"username": get_qbit_username(), "password": get_qbit_password()},
                               timeout=5)
-        # qBit < 5.2.0 returns 200 with "Ok.", qBit 5.2.0+ returns 204 with empty body
-        return r.status_code in (200, 204) and r.text.strip() != "Fails."
+        return _qbit_login_ok(r)
     except Exception as e:
-        logger.error(f"qBittorrent login failed: {e}")
+        logger.error(f"qBittorrent login failed: {type(e).__name__}")
         return False
+
+def qbit_request(method, path, **kwargs):
+    """Call the qBittorrent WebAPI with the right auth; re-login once on 403 (cookie mode)."""
+    url = f"{get_qbit_url()}{path}"
+    headers = {**kwargs.pop("headers", {}), **_qbit_auth_headers()}
+    r = qbit_session.request(method, url, headers=headers, **kwargs)
+    if r.status_code == 403 and not get_qbit_api_key():
+        qbit_login()
+        r = qbit_session.request(method, url, headers=headers, **kwargs)
+    return r
 
 def get_qbit_torrents():
     try:
-        r = qbit_session.get(f"{get_qbit_url()}/api/v2/torrents/info", timeout=10)
-        if r.status_code == 403:
-            qbit_login()
-            r = qbit_session.get(f"{get_qbit_url()}/api/v2/torrents/info", timeout=10)
+        r = qbit_request("GET", "/api/v2/torrents/info", timeout=10)
+        r.raise_for_status()
         return r.json()
     except Exception as e:
-        logger.error(f"Failed to get torrents: {e}")
+        logger.error(f"Failed to get torrents: {type(e).__name__}")
         return []
 
 # Short-lived cache for enrichment batches (avoid re-fetching qbit torrents 14 times)
@@ -444,17 +603,12 @@ def delete_torrents(hashes, delete_files=False):
     if not hashes:
         return True
     try:
-        r = qbit_session.post(f"{get_qbit_url()}/api/v2/torrents/delete",
-                              data={"hashes": "|".join(hashes), "deleteFiles": str(delete_files).lower()},
-                              timeout=10)
-        if r.status_code == 403:
-            qbit_login()
-            r = qbit_session.post(f"{get_qbit_url()}/api/v2/torrents/delete",
-                                  data={"hashes": "|".join(hashes), "deleteFiles": str(delete_files).lower()},
-                                  timeout=10)
+        r = qbit_request("POST", "/api/v2/torrents/delete",
+                         data={"hashes": "|".join(hashes), "deleteFiles": str(bool(delete_files)).lower()},
+                         timeout=10)
         return r.status_code == 200
     except Exception as e:
-        logger.error(f"Failed to delete torrents: {e}")
+        logger.error(f"Failed to delete torrents: {type(e).__name__}")
         return False
 
 # ─── Radarr ───────────────────────────────────────────────────────────────────
@@ -597,12 +751,15 @@ def seerr_delete_request(request_id):
 
 
 def _setup_completed():
-    """Check if initial setup has been completed."""
-    # Setup is done if settings.json exists with at least one arr service configured
-    if not _runtime_settings:
-        # No settings file — check env vars
-        return bool((get_radarr_url() and get_radarr_key()) or (get_sonarr_url() and get_sonarr_key()))
-    return _runtime_settings.get("setup_completed", False)
+    """
+    Setup is considered done (and /setup + /api/setup are locked) when:
+      - settings.json says so, or
+      - a Radarr/Sonarr is already configured (settings.json from an older version, or env vars), or
+      - settings.json exists but is unreadable (never reopen an unauthenticated setup on corruption)
+    """
+    if _settings_corrupt or _runtime_settings.get("setup_completed"):
+        return True
+    return bool((get_radarr_url() and get_radarr_key()) or (get_sonarr_url() and get_sonarr_key()))
 
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
@@ -663,29 +820,24 @@ def login_page():
 def login_post():
     if not _ip_allowed():
         abort(403)
-    pw = _get_password()
-    if pw is None:
+    if not _auth_required():
         return redirect(url_for("index"))
+    ip = _get_client_ip()
+    if _login_blocked(ip):
+        logger.warning(f"Login blocked for {ip}: too many failed attempts")
+        return redirect(url_for("login_page") + "?error=locked")
     submitted_user = request.form.get("username", "").strip()
     submitted_pw = request.form.get("password", "")
-    # Check username
-    expected_user = _get_auth_username()
-    if submitted_user and submitted_user != expected_user:
-        return redirect(url_for("login_page") + "?error=1")
-    # Check password: if stored as hash (from settings), compare hashes; if from env, hash both
-    submitted_hash = _hash_password(submitted_pw)
-    if _runtime_settings.get("removarr_password_hash"):
-        # Settings file: password is already stored as hash
-        if submitted_hash == pw:
-            session["authenticated"] = True
-            session.permanent = True
-            return redirect(request.args.get("next") or url_for("index"))
-    else:
-        # Env var: plain text password
-        if submitted_hash == _hash_password(pw):
-            session["authenticated"] = True
-            session.permanent = True
-            return redirect(request.args.get("next") or url_for("index"))
+    user_ok = hmac.compare_digest(submitted_user.encode(), _get_auth_username().encode())
+    pw_ok = _verify_password(submitted_pw)
+    if user_ok and pw_ok:
+        _login_succeeded(ip)
+        session.clear()
+        session["authenticated"] = True
+        session.permanent = True
+        return redirect(_safe_next(request.args.get("next")) or url_for("index"))
+    _login_failed(ip)
+    logger.warning(f"Failed login from {ip}")
     return redirect(url_for("login_page") + "?error=1")
 
 @app.route("/logout")
@@ -783,22 +935,40 @@ def fetch_plex_libraries():
         logger.warning(f"Plex libraries fetch failed: {e}")
         return {}
 
+_PLEX_LEGACY_GUID_RE = re.compile(r'(themoviedb|thetvdb)://(\d+)')
+
+def _plex_ids(m):
+    """Extract ('tmdb'|'tvdb', id) pairs from a Plex item (new 'Guid' list and legacy agents)."""
+    ids = set()
+    for g in m.get("Guid") or []:
+        gid = g.get("id", "")
+        if "://" in gid:
+            src, val = gid.split("://", 1)
+            if src in ("tmdb", "tvdb") and val.isdigit():
+                ids.add((src, val))
+    for src, val in _PLEX_LEGACY_GUID_RE.findall(m.get("guid") or ""):
+        ids.add(("tmdb" if src == "themoviedb" else "tvdb", val))
+    return ids
+
 def fetch_plex_library_media(section_id):
-    """Fetch all media titles from a Plex library section. Returns list of {title, year}."""
+    """Fetch all items of a Plex library section with their TMDB/TVDB ids."""
     if not plex_configured():
         return []
     try:
         r = requests.get(f"{get_plex_url()}/library/sections/{section_id}/all",
-                         headers=_plex_headers(), timeout=30)
+                         params={"includeGuids": 1},
+                         headers=_plex_headers(), timeout=60)
+        r.raise_for_status()
         data = r.json().get("MediaContainer", {}).get("Metadata", [])
-        return [{"title": m.get("title", "").lower().strip(), "year": m.get("year")} for m in data]
+        return [{"title": m.get("title", ""), "ids": _plex_ids(m)} for m in data]
     except Exception as e:
-        logger.warning(f"Plex library {section_id} fetch failed: {e}")
+        logger.warning(f"Plex library {section_id} fetch failed: {type(e).__name__}")
         return []
 
-# Cache for Plex library mapping: title_lower -> library_name
-_plex_lib_map = {}
-_plex_lib_map_ts = 0
+# Plex library mapping caches
+_plex_map = {"by_id": {}, "by_title": {}}
+_plex_map_ts = 0
+_plex_map_lock = threading.Lock()
 _plex_libs = {}
 _plex_libs_ts = 0
 PLEX_CACHE_TTL = 600  # 10 minutes
@@ -814,22 +984,45 @@ def get_plex_libraries_cached():
     return _plex_libs
 
 def get_plex_library_map_cached():
-    """Returns dict {title_lower: library_name} for all media across all Plex libraries."""
-    global _plex_lib_map, _plex_lib_map_ts
+    """
+    Returns {"by_id": {(src, id): [libs]}, "by_title": {slug: [libs]}}.
+    Matching by TMDB/TVDB id is reliable (localized titles, same film in 4K + HD libraries);
+    the title map is only a fallback for items without ids.
+    """
+    global _plex_map, _plex_map_ts
     if not plex_configured():
-        return {}
-    now = time.time()
-    if now - _plex_lib_map_ts > PLEX_CACHE_TTL:
-        libs = get_plex_libraries_cached()
-        mapping = {}
-        for section_id, lib_name in libs.items():
-            media_list = fetch_plex_library_media(section_id)
-            for m in media_list:
-                mapping[m["title"]] = lib_name
-        _plex_lib_map = mapping
-        _plex_lib_map_ts = now
-        logger.info(f"Plex: mapped {len(mapping)} titles to libraries")
-    return _plex_lib_map
+        return {"by_id": {}, "by_title": {}}
+    with _plex_map_lock:
+        if time.time() - _plex_map_ts > PLEX_CACHE_TTL:
+            by_id, by_title = {}, {}
+            for section_id, lib_name in get_plex_libraries_cached().items():
+                for m in fetch_plex_library_media(section_id):
+                    for key in m["ids"]:
+                        libs = by_id.setdefault(key, [])
+                        if lib_name not in libs:
+                            libs.append(lib_name)
+                    slug = _slugify(m["title"])
+                    if slug:
+                        libs = by_title.setdefault(slug, [])
+                        if lib_name not in libs:
+                            libs.append(lib_name)
+            _plex_map = {"by_id": by_id, "by_title": by_title}
+            _plex_map_ts = time.time()
+            logger.info(f"Plex: mapped {len(by_id)} ids / {len(by_title)} titles to libraries")
+        return _plex_map
+
+def plex_libraries_for(item):
+    """Plex library names containing this Radarr/Sonarr item."""
+    pm = get_plex_library_map_cached()
+    if item.get("type") == "movie" and item.get("tmdb_id"):
+        libs = pm["by_id"].get(("tmdb", str(item["tmdb_id"])))
+        if libs:
+            return libs
+    if item.get("type") == "series" and item.get("tvdb_id"):
+        libs = pm["by_id"].get(("tvdb", str(item["tvdb_id"])))
+        if libs:
+            return libs
+    return pm["by_title"].get(_slugify(item.get("title", "")), [])
 
 # Module-level cache for Tautulli history (refreshed with media enrichment)
 _tautulli_cache = {}
@@ -847,14 +1040,19 @@ def get_tautulli_history_cached():
     return _tautulli_cache
 
 def lookup_tautulli(title, history):
-    """Look up a media title in the Tautulli history dict."""
+    """
+    Look up a media title in the Tautulli history dict.
+    Exact match on the normalized title only: 'Lost' must not pick up 'Lost in Translation'.
+    """
+    if not title:
+        return None
     key = title.lower().strip()
     if key in history:
         return history[key]
-    # Fuzzy: try without articles
-    for k in history:
-        if k.startswith(key) or key.startswith(k):
-            return history[k]
+    slug = _slugify(title)
+    for k, v in history.items():
+        if _slugify(k) == slug:
+            return v
     return None
 
 @app.route("/api/status")
@@ -926,14 +1124,14 @@ def run_setup():
     # Auth
     username = data.get("removarr_username", "admin").strip()
     password = data.get("removarr_password", "").strip()
-    if username:
-        merged["removarr_username"] = username
-    if password:
-        merged["removarr_password_hash"] = _hash_password(password)
+    if len(password) < 8:
+        return jsonify({"success": False, "error": "Password must be at least 8 characters"}), 400
+    merged["removarr_username"] = username or "admin"
+    merged["removarr_password_hash"] = _hash_password(password)
 
     # Services — encrypt sensitive fields
     for key in ["radarr_url", "radarr_api_key", "sonarr_url", "sonarr_api_key",
-                "qbit_url", "qbit_username", "qbit_password",
+                "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
                 "tmdb_api_key", "seerr_url", "seerr_api_key",
                 "tautulli_url", "tautulli_api_key",
                 "plex_url", "plex_token"]:
@@ -977,11 +1175,9 @@ def setup_test_service():
             r = requests.get(f"{url}/api/v3/system/status", headers={"X-Api-Key": key}, timeout=5)
             return jsonify({"ok": r.status_code == 200})
         elif service == "qbit":
-            url = data.get("url", "").rstrip("/")
-            s = requests.Session()
-            r = s.post(f"{url}/api/v2/auth/login",
-                       data={"username": data.get("username", "admin"), "password": data.get("password", "")}, timeout=5)
-            return jsonify({"ok": r.status_code in (200, 204) and r.text.strip() != "Fails."})
+            ok, _ = qbit_check(data.get("url", ""), data.get("username", "admin"),
+                               data.get("password", ""), data.get("api_key", ""))
+            return jsonify({"ok": ok})
         elif service == "tmdb":
             key = data.get("api_key", "").strip('"').strip("'")
             r = requests.get(
@@ -1180,9 +1376,8 @@ def enrich_media():
         tautulli_history = get_tautulli_history_cached()
         watch_info = lookup_tautulli(item["title"], tautulli_history)
 
-        # Plex library mapping
-        plex_lib_map = get_plex_library_map_cached()
-        lib_name = plex_lib_map.get(item["title"].lower().strip(), "")
+        # Plex library mapping (by TMDB/TVDB id, title fallback)
+        lib_names = plex_libraries_for(item)
 
         results.append({
             "id":             media_id,
@@ -1192,7 +1387,8 @@ def enrich_media():
             "torrent_hashes": [t["hash"] for t in torrents],
             "last_watched":   watch_info["last_watched"] if watch_info else None,
             "play_count":     watch_info["play_count"] if watch_info else 0,
-            "library_name":   lib_name,
+            "library_names":  lib_names,
+            "library_name":   ", ".join(lib_names),
         })
 
     total = time.time() - t0
@@ -1204,12 +1400,7 @@ def enrich_media():
 def get_torrent_trackers(torrent_hash):
     """Fetch trackers for a single torrent from qBittorrent."""
     try:
-        r = qbit_session.get(f"{get_qbit_url()}/api/v2/torrents/trackers",
-                             params={"hash": torrent_hash}, timeout=5)
-        if r.status_code == 403:
-            qbit_login()
-            r = qbit_session.get(f"{get_qbit_url()}/api/v2/torrents/trackers",
-                                 params={"hash": torrent_hash}, timeout=5)
+        r = qbit_request("GET", "/api/v2/torrents/trackers", params={"hash": torrent_hash}, timeout=5)
         trackers = r.json()
         # Filter real trackers (skip DHT/PeX/LSD)
         real = [t["url"] for t in trackers
@@ -1303,7 +1494,9 @@ def delete_media():
     elif media_type == "series":
         results["arr_deleted"] = delete_sonarr_series(media_id, delete_files=True)
     if not results["arr_deleted"]:
-        results["errors"].append("Échec suppression dans Radarr/Sonarr")
+        results["errors"].append("Échec suppression dans Radarr/Sonarr — torrents conservés")
+        results["success"] = False
+        return jsonify(results)
     if torrent_hashes:
         results["torrents_deleted"] = delete_torrents(torrent_hashes, delete_files=delete_files)
         if not results["torrents_deleted"]:
@@ -1370,52 +1563,6 @@ def seerr_status():
         return jsonify({"configured": True, "ok": False})
 
 
-@app.route("/api/seerr/debug/<int:tmdb_id>")
-def seerr_debug(tmdb_id):
-    """Debug endpoint: dump raw Seerr data for a tmdbId."""
-    if not get_seerr_url() or not get_seerr_key():
-        return jsonify({"error": "Seerr not configured"})
-    headers = {"X-Api-Key": get_seerr_key()}
-    out = {}
-    try:
-        # Raw /api/v1/request?filter=all first page
-        r = requests.get(f"{get_seerr_url()}/api/v1/request",
-                         params={"filter": "all", "take": 10, "skip": 0},
-                         headers=headers, timeout=10)
-        data = r.json()
-        out["request_status"] = r.status_code
-        out["pageInfo"] = data.get("pageInfo")
-        # Show first 3 requests raw structure
-        out["sample_requests"] = []
-        for req in data.get("results", [])[:3]:
-            out["sample_requests"].append({
-                "id": req.get("id"),
-                "type": req.get("type"),
-                "status": req.get("status"),
-                "media_keys": list((req.get("media") or {}).keys()),
-                "media": req.get("media"),
-            })
-    except Exception as e:
-        out["request_error"] = str(e)
-    try:
-        # Raw movie endpoint
-        r2 = requests.get(f"{get_seerr_url()}/api/v1/movie/{tmdb_id}",
-                          headers=headers, timeout=8)
-        out["movie_status"] = r2.status_code
-        if r2.status_code == 200:
-            d = r2.json()
-            mi = d.get("mediaInfo") or {}
-            out["mediaInfo_keys"] = list(mi.keys())
-            out["mediaInfo_id"] = mi.get("id")
-            out["mediaInfo_tmdbId"] = mi.get("tmdbId")
-            out["mediaInfo_requests_count"] = len(mi.get("requests", []))
-            out["mediaInfo_requests"] = mi.get("requests", [])
-    except Exception as e:
-        out["movie_error"] = str(e)
-    return jsonify(out)
-
-
-
 @app.route("/api/settings", methods=["GET"])
 def get_settings():
     """Return current settings, always masking sensitive fields."""
@@ -1430,6 +1577,7 @@ def get_settings():
         "qbit_url":       _cfg("qbit_url",       "QBIT_URL",       "http://localhost:8080"),
         "qbit_username":  _cfg("qbit_username",  "QBIT_USERNAME",  "admin"),
         "qbit_password":  MASKED if has_val("qbit_password",  "QBIT_PASSWORD")  else "",
+        "qbit_api_key":   MASKED if has_val("qbit_api_key",   "QBIT_API_KEY")   else "",
         "tmdb_api_key":   MASKED if has_val("tmdb_api_key",   "TMDB_API_KEY")   else "",
         "seerr_url":      _cfg("seerr_url",      "SEERR_URL",      ""),
         "seerr_api_key":  MASKED if has_val("seerr_api_key",  "SEERR_API_KEY")  else "",
@@ -1451,31 +1599,34 @@ def update_settings():
     global _runtime_settings
     data = request.json or {}
 
-    SENSITIVE = ENCRYPTED_FIELDS | {"removarr_password"}
-    # Merge: keep existing values for masked fields (never overwrite with placeholder)
+    ALLOWED = {
+        "radarr_url", "radarr_api_key", "sonarr_url", "sonarr_api_key",
+        "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
+        "tmdb_api_key", "seerr_url", "seerr_api_key",
+        "tautulli_url", "tautulli_api_key", "plex_url", "plex_token",
+        "removarr_username", "removarr_allowed_ips",
+    }
     merged = dict(_runtime_settings)
     for key, val in data.items():
-        val_str = str(val) if val is not None else ""
+        if key not in ALLOWED:
+            continue  # never let the client write arbitrary keys (hash, setup flag…)
+        val_str = str(val).strip() if val is not None else ""
         if "••••" in val_str:
-            continue  # Skip masked placeholder — keep existing value
-        if key in SENSITIVE and not val_str:
-            continue  # Skip empty sensitive fields — keep existing value
-        # Encrypt API keys and passwords at rest
-        if key in ENCRYPTED_FIELDS and val_str and "ENC:" not in val_str:
+            continue  # masked placeholder — keep existing value
+        if key in ENCRYPTED_FIELDS:
+            if not val_str:
+                continue  # empty secret — keep existing value
             merged[key] = _encrypt(val_str)
         else:
-            merged[key] = val
+            merged[key] = val_str
 
-    # Hash the password if it was changed (not masked, not empty)
-    if "removarr_password" in data:
-        pw_val = str(data["removarr_password"]) if data["removarr_password"] else ""
-        if pw_val and "••••" not in pw_val:
-            merged["removarr_password_hash"] = _hash_password(pw_val)
-            merged.pop("removarr_password", None)  # Don't store plain text
-        elif not pw_val:
-            # Empty password = disable auth
-            merged.pop("removarr_password_hash", None)
-            merged.pop("removarr_password", None)
+    # Password: empty or masked = unchanged (auth can no longer be disabled by accident)
+    pw_val = str(data.get("removarr_password") or "")
+    if pw_val and "••••" not in pw_val:
+        if len(pw_val) < 8:
+            return jsonify({"success": False, "error": "Password must be at least 8 characters"}), 400
+        merged["removarr_password_hash"] = _hash_password(pw_val)
+    merged.pop("removarr_password", None)
 
     if save_settings(merged):
         _runtime_settings = merged
@@ -1494,9 +1645,17 @@ def test_service(service):
     data = request.json or {}
 
     def val(key, env_key, default=""):
-        v = data.get(key, "")
+        v = str(data.get(key, "") or "").strip()
         if v and "••••" not in v:
             return v
+        if key in ENCRYPTED_FIELDS:
+            # Never send a STORED secret to a URL that differs from the stored one:
+            # otherwise "Test" could be abused to leak the key to another server.
+            url_key = key.split("_")[0] + "_url"
+            sent_url = str(data.get(url_key, "") or "").strip().rstrip("/")
+            stored_url = str(_runtime_settings.get(url_key) or os.environ.get(url_key.upper(), "")).strip().rstrip("/")
+            if sent_url and sent_url != stored_url:
+                return ""
         return _cfg(key, env_key, default)
 
     try:
@@ -1517,13 +1676,12 @@ def test_service(service):
             return jsonify({"ok": ok, "name": name, "status": r.status_code})
 
         elif service == "qbit":
-            url = val("qbit_url", "QBIT_URL", "http://localhost:8080").rstrip("/")
-            user = val("qbit_username", "QBIT_USERNAME", "admin")
-            pwd  = val("qbit_password", "QBIT_PASSWORD", "")
-            s = requests.Session()
-            r = s.post(f"{url}/api/v2/auth/login", data={"username": user, "password": pwd}, timeout=5)
-            ok = r.status_code in (200, 204) and r.text.strip() != "Fails."
-            return jsonify({"ok": ok, "status": r.status_code})
+            url = val("qbit_url", "QBIT_URL", "http://localhost:8080")
+            ok, status = qbit_check(url,
+                                    val("qbit_username", "QBIT_USERNAME", "admin"),
+                                    val("qbit_password", "QBIT_PASSWORD", ""),
+                                    val("qbit_api_key", "QBIT_API_KEY", ""))
+            return jsonify({"ok": ok, "status": status})
 
         elif service == "tmdb":
             key = val("tmdb_api_key", "TMDB_API_KEY").strip('"').strip("'")

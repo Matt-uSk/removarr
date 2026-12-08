@@ -1,39 +1,54 @@
+# Example with every optional environment variable.
+# None of them are required: the setup wizard configures everything on first launch,
+# and values saved from the UI take priority over these.
 services:
   removarr:
     build: https://github.com/Matt-uSk/removarr.git
     container_name: removarr
     restart: unless-stopped
     ports:
-      - "5999:5000"          # Changer 5999 par le port souhaité
+      - "5999:5000"          # Change 5999 to the port you want
+    volumes:
+      # Persistent data: settings, secret key, TMDB cache, posters
+      - /path/to/your/data:/data
     environment:
-      # ── Radarr (optionnel) ──────────────────────────────────────
+      # ── Radarr / Sonarr ─────────────────────────────────────────
       - RADARR_URL=http://192.168.1.10:7878
       - RADARR_API_KEY=your_radarr_api_key
-
-      # ── Sonarr (optionnel) ──────────────────────────────────────
       - SONARR_URL=http://192.168.1.10:8989
       - SONARR_API_KEY=your_sonarr_api_key
 
       # ── qBittorrent ─────────────────────────────────────────────
       - QBIT_URL=http://192.168.1.10:8090
-      - QBIT_USERNAME=admin
-      - QBIT_PASSWORD=your_qbit_password
+      # qBittorrent 5.2+: API key (recommended), replaces username/password
+      - QBIT_API_KEY=qbt_your_api_key
+      # Older versions: username/password
+      # - QBIT_USERNAME=admin
+      # - QBIT_PASSWORD=your_qbit_password
 
-      # ── TMDB (optionnel — pour les posters HD) ──────────────────
-      # API key v3 ou Bearer token v4
-      - TMDB_API_KEY=your_tmdb_api_key
+      # ── TMDB (posters + alternate titles) ───────────────────────
+      - TMDB_API_KEY=your_tmdb_api_key     # v3 key or v4 Bearer token
 
-      # ── Seerr / Overseerr (optionnel) ───────────────────────────
+      # ── Seerr / Overseerr ───────────────────────────────────────
       - SEERR_URL=http://192.168.1.10:5055
       - SEERR_API_KEY=your_seerr_api_key
 
-      # ── Cache ───────────────────────────────────────────────────
-      - CACHE_FILE=/data/tmdb_cache.json
+      # ── Tautulli (watch history) ────────────────────────────────
+      - TAUTULLI_URL=http://192.168.1.10:8181
+      - TAUTULLI_API_KEY=your_tautulli_api_key
 
-    volumes:
-      # Données persistantes : settings, cache TMDB, posters
-      - /path/to/your/data:/data
+      # ── Plex (library filter) ───────────────────────────────────
+      - PLEX_URL=http://192.168.1.10:32400
+      - PLEX_TOKEN=your_plex_token
 
-    # Timezone (optionnel)
-    # environment:
-    #   - TZ=Europe/Paris
+      # ── Security ────────────────────────────────────────────────
+      # Auto-generated and stored in /data/secret_key if not set
+      # - SECRET_KEY=a_long_random_string
+      # IP whitelist (CIDR or single IPs, comma-separated)
+      # - REMOVARR_ALLOWED_IPS=192.168.0.0/24
+      # Trust X-Forwarded-For — ONLY behind a reverse proxy you control
+      # - TRUST_PROXY=true
+
+      # ── Misc ────────────────────────────────────────────────────
+      # - CACHE_FILE=/data/tmdb_cache.json
+      # - TZ=Europe/Zurich

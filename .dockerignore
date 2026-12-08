@@ -1,0 +1,9 @@
+.git
+.github
+assets
+*.md
+LICENSE
+docker-compose*.yml
+__pycache__
+*.pyc
+.DS_Store

@@ -49,7 +49,7 @@
 
 ### Intégrations
 - **Radarr** / **Sonarr** — gestion de la bibliothèque + suppression des fichiers
-- **qBittorrent** — suppression des torrents + fichiers (compatible v5.2.0+)
+- **qBittorrent** — suppression des torrents + fichiers, authentification par clé API en v5.2.0+ (utilisateur/mot de passe toujours possibles)
 - **Plex** — filtre et tri par bibliothèque (connexion via token Plex)
 - **TMDB** — posters HD + matching des titres alternatifs
 - **Seerr / Overseerr** — nettoyage automatique des demandes à la suppression
@@ -69,11 +69,13 @@
 
 ### Sécurité
 - **Assistant de configuration** crée le compte admin au premier lancement
-- Identifiant + mot de passe configurables depuis les Réglages (stocké en hash SHA-256)
+- Identifiant + mot de passe obligatoires au setup, modifiables dans les Réglages (hash salé scrypt/PBKDF2)
+- Protection du login : 5 échecs par IP → blocage 15 min
 - Toutes les clés API et tokens **chiffrés au repos** (Fernet/AES-128-CBC) dans `settings.json`
-- Whitelist IP (support CIDR)
+- Whitelist IP (support CIDR ; `X-Forwarded-For` pris en compte seulement avec `TRUST_PROXY=true`)
 - Tous les champs sensibles masqués avec bouton œil dans l'interface
-- Endpoints de setup verrouillés après la configuration initiale (empêche le SSRF)
+- Endpoints de setup verrouillés après la configuration initiale (empêche le SSRF et la prise de contrôle)
+- Titres et noms de torrents échappés dans l'interface
 - Revue de sécurité basique réalisée contre les vulnérabilités connues des stacks *arr
 
 ---
@@ -107,19 +109,19 @@ services:
     volumes:
       - removarr-data:/data    # settings, cache TMDB, posters
     environment:
-      - SECRET_KEY=votre_chaine_aleatoire   # optionnel mais recommandé — openssl rand -hex 32
+      - SECRET_KEY=votre_chaine_aleatoire   # optionnel — générée dans /data/secret_key si absente
 
 volumes:
   removarr-data:
 ```
 
-> **Note** : `SECRET_KEY` sert à chiffrer les clés API au repos et signer les sessions. Sans cette variable, une clé aléatoire est générée à chaque redémarrage (ce qui invalide les sessions et les clés chiffrées). Définissez-la une fois.
+> **Note** : `SECRET_KEY` chiffre les clés API au repos et signe les sessions. Si vous ne la définissez pas, Removarr en génère une au premier lancement et la garde dans `/data/secret_key` : elle survit aux redémarrages et aux rebuilds tant que le volume `/data` est conservé.
 
 ### Premier lancement
 
 1. Ouvrir `http://<votre-ip>:5999`
 2. L'assistant de configuration apparaît en 3 étapes :
-   - **Étape 1** — Créer le compte admin (identifiant + mot de passe)
+   - **Étape 1** — Créer le compte admin (identifiant + mot de passe, 8 caractères minimum)
    - **Étape 2** — Configurer Radarr, Sonarr, qBittorrent (avec test de connexion)
    - **Étape 3** — Services optionnels : TMDB (posters), Seerr (demandes), Tautulli (historique), Plex (filtre par bibliothèque)
 3. Terminé — vous êtes connecté et la bibliothèque se charge
@@ -140,14 +142,16 @@ Tous les réglages peuvent aussi être passés en variables d'environnement (uti
 |---|---|
 | `RADARR_URL` / `RADARR_API_KEY` | Connexion Radarr |
 | `SONARR_URL` / `SONARR_API_KEY` | Connexion Sonarr |
-| `QBIT_URL` / `QBIT_USERNAME` / `QBIT_PASSWORD` | Connexion qBittorrent |
+| `QBIT_URL` / `QBIT_API_KEY` | Connexion qBittorrent par clé API (v5.2.0+, recommandé) |
+| `QBIT_USERNAME` / `QBIT_PASSWORD` | Utilisateur/mot de passe qBittorrent (anciennes versions) |
 | `TMDB_API_KEY` | Clé API TMDB ou Bearer Token v4 |
 | `SEERR_URL` / `SEERR_API_KEY` | Connexion Seerr/Overseerr |
 | `TAUTULLI_URL` / `TAUTULLI_API_KEY` | Connexion Tautulli |
 | `PLEX_URL` / `PLEX_TOKEN` | Connexion Plex (pour filtre par bibliothèque) |
 | `REMOVARR_PASSWORD` | Mot de passe (fallback si non configuré via l'UI) |
 | `REMOVARR_ALLOWED_IPS` | Whitelist IP, ex : `192.168.0.0/24,10.0.0.1` |
-| `SECRET_KEY` | Clé de chiffrement + sessions |
+| `SECRET_KEY` | Clé de chiffrement + sessions (générée dans `/data/secret_key` si absente) |
+| `TRUST_PROXY` | `true` pour faire confiance à `X-Forwarded-For` — uniquement derrière votre propre reverse proxy |
 | `CACHE_FILE` | Chemin du cache TMDB (défaut : `/data/tmdb_cache.json`) |
 
 ---
@@ -158,20 +162,22 @@ Tous les réglages peuvent aussi être passés en variables d'environnement (uti
 
 | Donnée | Méthode | Réversible |
 |---|---|---|
-| Mot de passe Removarr | Hash SHA-256 | Non (comparaison uniquement) |
+| Mot de passe Removarr | Hash salé (werkzeug scrypt/PBKDF2) | Non (comparaison uniquement) |
 | Clés API, tokens et mots de passe services | Chiffrement Fernet (AES-128-CBC) | Oui (déchiffré à l'exécution) |
 
 Toutes les données sensibles dans `/data/settings.json` sont hashées ou chiffrées. Rien n'est stocké en clair.
 
-La clé de chiffrement est dérivée de `SECRET_KEY`. Si vous la changez ou la perdez, re-saisissez vos clés API dans les Réglages.
+La clé de chiffrement est dérivée de `SECRET_KEY`. Si vous la changez ou la perdez, re-saisissez vos clés API dans les Réglages. Les mots de passe enregistrés avec l'ancien format SHA-256 non salé (avant la v1.7.0) sont convertis automatiquement à la prochaine connexion.
 
 ### Mesures de sécurité
 
 - Authentification par identifiant/mot de passe (configurable dans l'assistant ou les Réglages)
 - Whitelist IP (plages CIDR)
+- Limitation des tentatives de connexion et comparaisons en temps constant
 - Tous les champs sensibles masqués avec bouton œil
 - L'API Settings ne retourne jamais les valeurs réelles — uniquement des `••••••••`
-- Les endpoints de setup (`/api/setup/*`) sont verrouillés après la configuration initiale
+- Les endpoints de setup (`/api/setup/*`) sont verrouillés après la configuration initiale, y compris pour des réglages créés par une ancienne version ou un fichier corrompu
+- Le bouton « Tester » n'envoie jamais une clé enregistrée vers une URL différente de celle sauvegardée
 - Revue basique réalisée contre la [checklist de sécurité Huntarr](https://github.com/rfsbraz/huntarr-security-review)
 
 ---

@@ -101,7 +101,7 @@ C'est tout. Aucune variable d'environnement nécessaire — l'assistant s'occupe
 ```yaml
 services:
   removarr:
-    build: https://github.com/Matt-uSk/removarr.git
+    image: ghcr.io/matt-usk/removarr:latest
     container_name: removarr
     restart: unless-stopped
     ports:
@@ -128,11 +128,13 @@ volumes:
 
 ### Mise à jour
 
+Chaque version est publiée en image Docker sur `ghcr.io/matt-usk/removarr` (`:latest` et `:X.Y.Z`, amd64 + arm64) : les outils de mise à jour comme Dockhand ou Watchtower détectent les nouvelles versions. À la main :
+
 ```bash
-docker compose down && docker compose build --no-cache && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-Vos réglages, cache et posters sont dans le volume `/data` — rien ne se perd au rebuild.
+Vos réglages, cache et posters sont dans le volume `/data` — rien ne se perd à la mise à jour. Pour figer une version, utilisez `ghcr.io/matt-usk/removarr:1.7.0` au lieu de `:latest`.
 
 ### Avancé : variables d'environnement
 

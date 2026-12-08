@@ -35,6 +35,7 @@ Full review of the project: security hardening, safer torrent matching, qBittorr
 - qBittorrent 5.2+ API key authentication (Bearer), in setup wizard, settings and env (`QBIT_API_KEY`); username/password still supported
 
 **Maintenance**
+- Docker image published on `ghcr.io/matt-usk/removarr` (`:latest` + `:X.Y.Z`, amd64/arm64) and GitHub release created automatically on each version bump
 - Dependencies updated: Flask 3.1.2, requests 2.32.5, gunicorn 23.0.0; flask-cors removed
 - Docker: healthcheck, `.dockerignore`, `docker-compose.yml` aligned with the README, full `docker-compose.example.yml`
 - Locale template synced with all keys

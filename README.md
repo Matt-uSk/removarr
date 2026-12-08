@@ -101,7 +101,7 @@ That's it. No environment variables needed — the setup wizard handles everythi
 ```yaml
 services:
   removarr:
-    build: https://github.com/Matt-uSk/removarr.git
+    image: ghcr.io/matt-usk/removarr:latest
     container_name: removarr
     restart: unless-stopped
     ports:
@@ -128,11 +128,13 @@ volumes:
 
 ### Update
 
+Each release is published as a Docker image on `ghcr.io/matt-usk/removarr` (`:latest` and `:X.Y.Z`, amd64 + arm64), so update tools like Dockhand or Watchtower detect new versions. Manually:
+
 ```bash
-docker compose down && docker compose build --no-cache && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-Your settings, cache, and posters are in the `/data` volume — nothing is lost on rebuild.
+Your settings, cache, and posters are in the `/data` volume — nothing is lost on update. To pin a version, use `ghcr.io/matt-usk/removarr:1.7.0` instead of `:latest`.
 
 ### Advanced: environment variables
 

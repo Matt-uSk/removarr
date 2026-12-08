@@ -1,6 +1,6 @@
 services:
   removarr:
-    build: https://github.com/Matt-uSk/removarr.git
+    image: ghcr.io/matt-usk/removarr:latest
     container_name: removarr
     restart: unless-stopped
     ports:

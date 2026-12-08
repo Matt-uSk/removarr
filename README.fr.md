@@ -44,7 +44,11 @@
 - **Suppression en cascade** : un clic supprime le média de Radarr/Sonarr, retire tous les torrents associés de qBittorrent (cross-seeds inclus), et efface les fichiers du disque
 - Détection des cross-seeds par matching de titres normalisé Unicode (gère les accents : Yoroï ↔ Yoroi)
 - Panneau torrent par média : inspecter, retirer individuellement, ou supprimer entièrement
-- Sélection multiple avec barre d'action groupée
+- Sélection multiple avec barre d'action groupée, avec aperçu de tous les torrents de chaque média avant de confirmer
+- **Corbeille** : les médias supprimés passent par une corbeille et sont effacés après un délai (7 jours par défaut), avec *Restaurer*, *Supprimer maintenant* et *Vider la corbeille*
+- **Protection hit & run** : avertissement si un torrent n'a pas atteint le temps de seed ou le ratio minimum (règle globale et par tracker) — tu peux quand même continuer
+- **Suppression par saison** pour les séries (fichiers Sonarr + saison non surveillée + torrents de cette saison)
+- **Page Activité** : corbeille, historique des suppressions et totaux (espace libéré, ce mois-ci…)
 - Vue grille (taille ajustable) + Vue liste
 
 ### Intégrations
@@ -62,7 +66,9 @@
 
 ### Interface
 - Assistant de configuration au premier lancement (aucun fichier de config nécessaire)
-- Recherche, filtres (Films / Séries / Bibliothèque Plex / Masquer sans torrent / Jamais vu), tri multi-critères (titre, taille, année, torrents, date de visionnage, date d'ajout, bibliothèque)
+- Recherche, filtres (Films / Séries / Bibliothèque Plex / qualité 4K-1080p-720p / doublons / Masquer sans torrent / Jamais vu), tri multi-critères (titre, taille, année, torrents, date de visionnage, date d'ajout, bibliothèque)
+- **Suggestions de nettoyage** : un tri qui met en premier les médias gros, anciens, jamais ou peu vus, avec la raison sur chaque carte
+- Badge qualité sur les films (4K / 1080p, HDR / Dolby Vision) depuis Radarr
 - Multilingue (FR / EN + extensible), détection automatique du navigateur
 - Responsive mobile
 - Indicateurs de statut des services avec vérification de connectivité
@@ -215,6 +221,9 @@ Monter un volume sur `/data` :
 | `/data/settings.json` | Configuration complète (clés API chiffrées, auth, URLs) |
 | `/data/tmdb_cache.json` | Cache des métadonnées TMDB (titres, URLs posters) |
 | `/data/posters/` | Images des posters téléchargées (JPG) |
+| `/data/trash.json` | Médias en attente dans la corbeille |
+| `/data/history.json` | Historique des suppressions |
+| `/data/secret_key` | Clé secrète générée automatiquement (si `SECRET_KEY` n'est pas définie) |
 
 ---
 
@@ -238,7 +247,12 @@ Monter un volume sur `/data` :
 | `/api/libraries` | GET | Noms des bibliothèques Plex |
 | `/api/media` | GET | Bibliothèque complète Radarr/Sonarr |
 | `/api/media/enrich` | POST | Enrichissement par batch (posters, torrents, Tautulli, Plex) |
-| `/api/delete` | POST | Suppression en cascade (média + torrents + fichiers) |
+| `/api/delete` | POST | Suppression immédiate en cascade (média + torrents + fichiers + Seerr) |
+| `/api/trash` | GET/POST | Lister / ajouter à la corbeille |
+| `/api/trash/<id>/restore` · `/delete-now` | POST | Restaurer ou supprimer un élément de la corbeille |
+| `/api/trash/empty` | POST | Vider la corbeille maintenant |
+| `/api/history` | GET | Historique des suppressions et totaux |
+| `/api/season/delete` | POST | Supprimer une saison d'une série |
 | `/api/settings` | GET/POST | Lecture/écriture de la configuration |
 | `/api/setup` | POST | Configuration initiale (premier lancement uniquement) |
 | `/api/setup/test` | POST | Test de connectivité pendant le setup |

@@ -148,6 +148,12 @@
     text-transform: uppercase; color: var(--text-dim);
     font-family: 'JetBrains Mono', monospace;
   }
+  .field textarea {
+    width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+    padding: 9px 12px; color: var(--text); font-family: 'JetBrains Mono', monospace; font-size: 13px;
+    outline: none; resize: vertical;
+  }
+  .field textarea:focus { border-color: #4a4a68; }
   .field input {
     width: 100%;
     background: var(--bg);
@@ -549,6 +555,33 @@ function renderPage() {
       </div>
     </section>
     <div style="height:20px"></div>
+    <section class="service-card">
+      <div class="service-header">
+        <span class="service-name" style="display:flex;align-items:center;gap:8px">🗑 <span>${t('settings_delete_title')}</span></span>
+      </div>
+      <div class="service-fields">
+        <div class="field">
+          <label>${t('settings_trash_days')}</label>
+          <input id="f-trash_days" type="number" min="0" step="1" value="${esc(currentData.trash_days ?? 7)}" autocomplete="off"/>
+          <div class="field-hint">${t('settings_trash_days_hint')}</div>
+        </div>
+        <div class="field">
+          <label>${t('settings_seed_hours')}</label>
+          <input id="f-seed_min_hours" type="number" min="0" step="1" value="${esc(currentData.seed_min_hours ?? 72)}" autocomplete="off"/>
+        </div>
+        <div class="field">
+          <label>${t('settings_seed_ratio')}</label>
+          <input id="f-seed_min_ratio" type="number" min="0" step="0.1" value="${esc(currentData.seed_min_ratio ?? 1)}" autocomplete="off"/>
+          <div class="field-hint">${t('settings_seed_hint')}</div>
+        </div>
+        <div class="field">
+          <label>${t('settings_seed_custom')}</label>
+          <textarea id="f-seed_rules_custom" rows="3" placeholder="sharewood 72 1" autocomplete="off">${esc(currentData.seed_rules_custom || '')}</textarea>
+          <div class="field-hint">${t('settings_seed_custom_hint')}</div>
+        </div>
+      </div>
+    </section>
+    <div style="height:20px"></div>
     <section class="service-card" style="margin-top:12px">
       <div class="service-header">
         <span class="service-name" style="display:flex;align-items:center;gap:8px">🌐 <span data-i18n="settings_lang_label"></span></span>
@@ -624,7 +657,8 @@ async function saveSettings() {
   }));
 
   // Auth fields
-  const authFields = ['removarr_username', 'removarr_password', 'removarr_allowed_ips'];
+  const authFields = ['removarr_username', 'removarr_password', 'removarr_allowed_ips',
+                      'trash_days', 'seed_min_hours', 'seed_min_ratio', 'seed_rules_custom'];
   authFields.forEach(k => {
     const el = document.getElementById('f-' + k);
     if (el) payload[k] = el.value;

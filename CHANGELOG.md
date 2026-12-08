@@ -4,6 +4,21 @@ All notable changes to Removarr are documented here.
 
 ---
 
+## v1.8.0 (2026-12-08)
+
+**Features**
+- **Trash**: media go to a trash and are deleted automatically after a delay (Settings → Deletion, 7 days by default, 0 = immediate). Restore, delete now or empty the trash from the new Activity page. Trashed media are hidden from the library
+- **Hit & run warnings**: ratio and seed time shown for every torrent; warning when a torrent reached neither the minimum seed time nor the minimum ratio (global rule + per-tracker rules), or is still downloading. Deletion stays possible
+- **Activity page** (`/activity`): trash, full deletion history grouped by month, totals (space freed, media deleted, this month, in the trash)
+- **Cleanup suggestions**: new sort that ranks big, old, never/rarely watched media first, with the reason on each card
+- **Quality**: 4K / 1080p / 720p / SD and HDR / Dolby Vision badge on movies (from Radarr), quality filter, duplicates filter (same media in several Plex libraries)
+- **Season deletion**: delete one season of a series from the torrent panel (Sonarr episode files, season unmonitored so it isn't downloaded again, and that season's torrents)
+
+**Improvements**
+- Bulk delete preview grouped by media, showing every torrent (was limited to the first 8)
+- Seerr requests of movies are now cleaned up server-side (also for trash deletions)
+- Fixed the bulk delete dialog showing only a "Close" button after a first deletion
+
 ## v1.7.0 (2026-12-08)
 
 Full review of the project: security hardening, safer torrent matching, qBittorrent API key.

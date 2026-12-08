@@ -44,7 +44,11 @@
 - **Cascade delete**: one click removes the media from Radarr/Sonarr, deletes all matching torrents in qBittorrent (cross-seeds included), and removes files from disk
 - Cross-seed detection via Unicode-normalized title matching (handles accents: Yoroï ↔ Yoroi)
 - Torrent panel per media: inspect, remove individual torrents, or full delete
-- Multi-select with bulk action bar
+- Multi-select with bulk action bar, with a per-media preview of every torrent before confirming
+- **Trash**: deleted media go to a trash and are removed after a delay (7 days by default), with *Restore*, *Delete now* and *Empty trash*
+- **Hit & run protection**: warns when a torrent hasn't reached the minimum seed time or ratio (global and per-tracker rules) — you can still continue
+- **Season deletion** for series (Sonarr episode files + season unmonitored + that season's torrents)
+- **Activity page**: trash, deletion history and totals (space freed, this month…)
 - Grid view (adjustable card size) + List view
 
 ### Integrations
@@ -62,7 +66,9 @@
 
 ### UI/UX
 - Setup wizard on first launch (no config files needed)
-- Search, filters (Movies / Series / Plex library / Hide no torrent / Never watched), multi-criteria sort (title, size, year, torrents, watch date, added date, library)
+- Search, filters (Movies / Series / Plex library / quality 4K-1080p-720p / duplicates / Hide no torrent / Never watched), multi-criteria sort (title, size, year, torrents, watch date, added date, library)
+- **Cleanup suggestions**: a sort that puts big, old, never or rarely watched media first, with the reason on each card
+- Quality badge on movies (4K / 1080p, HDR / Dolby Vision) from Radarr
 - Multilingual (FR / EN + extensible), auto-detects browser language
 - Mobile responsive
 - Service status indicators with live connectivity checks
@@ -215,6 +221,9 @@ Mount a volume on `/data`:
 | `/data/settings.json` | All configuration (encrypted API keys, auth, service URLs) |
 | `/data/tmdb_cache.json` | TMDB metadata cache (titles, poster URLs) |
 | `/data/posters/` | Downloaded poster images (JPG) |
+| `/data/trash.json` | Items waiting in the trash |
+| `/data/history.json` | Deletion history |
+| `/data/secret_key` | Auto-generated secret key (if `SECRET_KEY` is not set) |
 
 ---
 
@@ -238,7 +247,12 @@ Mount a volume on `/data`:
 | `/api/libraries` | GET | Plex library names |
 | `/api/media` | GET | Full library from Radarr/Sonarr |
 | `/api/media/enrich` | POST | Batch enrichment (posters, torrents, Tautulli, Plex) |
-| `/api/delete` | POST | Cascade delete (media + torrents + files) |
+| `/api/delete` | POST | Immediate cascade delete (media + torrents + files + Seerr) |
+| `/api/trash` | GET/POST | List / add items to the trash |
+| `/api/trash/<id>/restore` · `/delete-now` | POST | Restore or delete one trash item |
+| `/api/trash/empty` | POST | Delete everything in the trash now |
+| `/api/history` | GET | Deletion history and totals |
+| `/api/season/delete` | POST | Delete one season of a series |
 | `/api/settings` | GET/POST | Read/write configuration |
 | `/api/setup` | POST | Initial setup (first launch only) |
 | `/api/setup/test` | POST | Test service connectivity during setup |

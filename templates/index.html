@@ -1436,6 +1436,52 @@
     font-family: 'JetBrains Mono', monospace;
     margin-right: 8px;
   }
+
+  /* ── v1.8: activity nav, quality, suggestions, seed warnings, seasons ── */
+  .nav-count {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    background: var(--accent); color: #fff; font-size: 9px; font-weight: 700;
+    font-family: 'JetBrains Mono', monospace; margin-left: 2px;
+  }
+  .card-quality { color: var(--text-mid); }
+  .card-suggest {
+    margin-top: 4px; font-size: 9px; line-height: 1.4; color: var(--yellow);
+    font-family: 'JetBrains Mono', monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .warn-banner {
+    background: rgba(246,173,85,0.10); border: 1px solid rgba(246,173,85,0.35); color: var(--yellow);
+    border-radius: 8px; padding: 9px 11px; margin: 0 0 10px; font-size: 11px; line-height: 1.5;
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .seed-info { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--text-dim); }
+  .seed-warn { color: var(--yellow); font-weight: 700; }
+  .modal-group { margin-bottom: 10px; }
+  .modal-group-title {
+    font-size: 11px; font-weight: 700; color: var(--text); margin-bottom: 4px;
+    display: flex; gap: 8px; align-items: baseline;
+  }
+  .modal-group-title span { color: var(--text-dim); font-weight: 400; font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .modal-group .torrent-row { flex-wrap: wrap; }
+  .btn-now {
+    background: none; border: 1px solid rgba(255,68,68,0.45); color: var(--accent);
+    border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn-now:hover { background: rgba(255,68,68,0.08); }
+  .btn-now:disabled { opacity: .4; cursor: not-allowed; }
+  .season-section { margin-top: 14px; }
+  .season-row {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-top: 6px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+  }
+  .season-row .season-name { font-weight: 700; }
+  .season-row .season-meta { flex: 1; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+  .season-del-btn {
+    background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px;
+    padding: 4px 10px; font-size: 10px; cursor: pointer; font-family: 'JetBrains Mono', monospace;
+  }
+  .season-del-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .season-del-btn:disabled { opacity: .4; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -1483,6 +1529,11 @@
         <div class="svc-row" id="row-tautulli" style="display:none"><span class="svc-dot" id="dot-tautulli"></span><span class="svc-name">Tautulli</span></div>
       </div>
     </div>
+    <a href="/activity" class="settings-pill" id="nav-activity">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+      <span data-i18n="nav_activity"></span>
+      <span class="nav-count" id="nav-trash-count" style="display:none">0</span>
+    </a>
     <a href="/settings" class="settings-pill">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span data-i18n="nav_settings"></span>
@@ -1534,6 +1585,7 @@
     <option value="added-desc" data-i18n="sort_added_desc"></option>
     <option value="added-asc" data-i18n="sort_added_asc"></option>
     <option value="library" data-i18n="sort_library"></option>
+    <option value="suggest" data-i18n="sort_suggest"></option>
   </select>
 
   <!-- Watch filter (visible only when Tautulli configured) -->
@@ -1552,6 +1604,21 @@
   <select class="sort-select" id="library-filter" style="display:none" onchange="setLibraryFilter(this.value)">
     <option value="all" data-i18n="filter_all_libraries"></option>
   </select>
+
+  <!-- Quality filter (movies, from Radarr) -->
+  <select class="sort-select" id="quality-filter" onchange="setQualityFilter(this.value)">
+    <option value="all" data-i18n="filter_quality_all"></option>
+    <option value="2160">4K</option>
+    <option value="1080">1080p</option>
+    <option value="720">720p</option>
+    <option value="sd">SD</option>
+  </select>
+
+  <!-- Duplicates (same media in several Plex libraries) -->
+  <label class="never-watched-toggle" id="dup-filter" style="display:none" title="">
+    <input type="checkbox" id="dup-cb" onchange="setDupFilter(this.checked)">
+    <span data-i18n="filter_duplicates"></span>
+  </label>
 
   <div class="toolbar-spacer"></div>
 
@@ -1651,6 +1718,7 @@
     </div>
     <div class="tp-footer">
       <button class="tp-btn-cancel" onclick="closeTorrentPanel()" data-i18n="btn_close"></button>
+      <button class="btn-now" id="tp-now-btn" style="display:none" onclick="fullDeleteFromPanel('now')"></button>
       <button class="tp-btn-full-delete" id="tp-full-delete-btn" onclick="fullDeleteFromPanel()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
@@ -1691,6 +1759,9 @@
   let currentView = localStorage.getItem('removarr_view') || 'grid';
   let watchFilter = 'all';
   let tautulliEnabled = false;
+  let qualityFilter = 'all';
+  let dupFilter = false;
+  let trashDays = 7;
 
   // ── Watch helpers ──────────────────────────────────────────────
   function watchAge(ts) {
@@ -1756,6 +1827,80 @@ async function fetchTimeout(url, opts = {}, timeoutMs = 30000) {
 }
 
 function mediaKey(m) { return `${m.type}-${m.id}`; }
+
+function qualityLabel(m) {
+  const r = m.resolution || 0;
+  if (!r) return '';
+  let q = r >= 2160 ? '4K' : r >= 1080 ? '1080p' : r >= 720 ? '720p' : 'SD';
+  const h = (m.hdr || '').toUpperCase();
+  if (h.includes('DV') || h.includes('DOLBY')) q += ' DV';
+  else if (h && h !== 'SDR') q += ' HDR';
+  return q;
+}
+
+function ageLabel(days) {
+  if (days < 45) return t('age_days', {n: Math.max(1, Math.round(days))});
+  if (days < 365) return t('age_months', {n: Math.round(days / 30)});
+  const y = Math.floor(days / 365);
+  return t(y > 1 ? 'age_years_plural' : 'age_years', {n: y});
+}
+
+// Cleanup score: big + old + never/rarely watched first
+function suggestInfo(m) {
+  const now = Date.now() / 1000;
+  const added = m.added ? Date.parse(m.added) / 1000 : now;
+  const addedDays = Math.max(0, (now - added) / 86400);
+  const gb = (m.size || 0) / 1e9;
+  let refDays = addedDays, factor = 1, reason;
+  if (tautulliEnabled) {
+    if (m.last_watched) {
+      refDays = Math.max(0, (now - m.last_watched) / 86400);
+      reason = t('suggest_seen', {age: ageLabel(refDays)});
+    } else {
+      factor = 1.6;
+      reason = t('suggest_never');
+    }
+  } else {
+    reason = t('suggest_added', {age: ageLabel(addedDays)});
+  }
+  const score = Math.log10(1 + gb) * Math.min(refDays, 1825) / 365 * factor;
+  return {score, reason: `${reason} · ${formatSize(m.size)}`};
+}
+
+function formatSeedTime(sec) {
+  const h = Math.floor((sec || 0) / 3600);
+  return h < 48 ? `${h} h` : t('age_days', {n: Math.floor(h / 24)});
+}
+
+function seedInfoHtml(tor) {
+  if (tor.ratio === undefined) return '';
+  const base = `ratio ${tor.ratio} · seed ${formatSeedTime(tor.seeding_time)}`;
+  if (!tor.warn) return `<span class="seed-info">${base}</span>`;
+  const why = tor.warn_reason === 'incomplete'
+    ? t('warn_incomplete')
+    : t('warn_seed_short', {h: tor.rule_hours, r: tor.rule_ratio});
+  return `<span class="seed-info seed-warn">⚠ ${base} — ${esc(why)}</span>`;
+}
+
+function mediaPayload(m, torrents) {
+  return {
+    id: m.id, type: m.type, title: m.title, year: m.year, size: m.size,
+    tmdb_id: m.tmdb_id, tvdb_id: m.tvdb_id,
+    torrent_hashes: torrents.map(tor => tor.hash),
+    torrent_names: torrents.map(tor => tor.name),
+  };
+}
+
+async function loadTrashInfo() {
+  try {
+    const r = await fetch('/api/trash');
+    const d = await r.json();
+    trashDays = Number(d.days || 0);
+    const n = (d.items || []).length;
+    const badge = document.getElementById('nav-trash-count');
+    if (badge) { badge.textContent = n; badge.style.display = n ? '' : 'none'; }
+  } catch(e) {}
+}
 
 function toast(msg, type = 'info', duration = 4000) {
   const el = document.createElement('div');
@@ -1880,6 +2025,7 @@ async function checkStatus() {
     if (data.plex?.configured) {
       _setSvc('plex', !!data.plex.ok);
       loadLibraries();
+      document.getElementById('dup-filter').style.display = '';
     } else {
       _setSvc('plex', false, false);
       document.getElementById('library-filter').style.display = 'none';
@@ -2110,7 +2256,15 @@ async function loadAll() {
 
 // ─── Render grid ──────────────────────────────────────────────
 function getFiltered() {
-  let list = [...allMedia];
+  let list = allMedia.filter(m => !m.in_trash);
+  if (qualityFilter !== 'all') {
+    list = list.filter(m => {
+      const r = m.resolution || 0;
+      if (qualityFilter === 'sd') return r > 0 && r < 720;
+      return r >= Number(qualityFilter) && (qualityFilter === '2160' || r < ({1080: 2160, 720: 1080})[qualityFilter]);
+    });
+  }
+  if (dupFilter) list = list.filter(m => (m.library_names || []).length > 1);
   if (activeFilter !== 'all') list = list.filter(m => m.type === activeFilter);
   if (searchQuery) {
     const q = searchQuery.toLowerCase();
@@ -2151,6 +2305,7 @@ function getFiltered() {
       case 'added-desc':   return (b.added||'').localeCompare(a.added||'');     // newest first
       case 'added-asc':    return (a.added||'').localeCompare(b.added||'');     // oldest first
       case 'library':      return (a.library_name||'').localeCompare(b.library_name||'');
+      case 'suggest':      return suggestInfo(b).score - suggestInfo(a).score;
     }
     return 0;
   });
@@ -2165,6 +2320,18 @@ function setWatchFilter(val) {
 
 function toggleNoTorrentFilter(checked) {
   noTorrentFilter = checked;
+  currentPage = 1;
+  renderGrid();
+}
+
+function setQualityFilter(val) {
+  qualityFilter = val;
+  currentPage = 1;
+  renderGrid();
+}
+
+function setDupFilter(checked) {
+  dupFilter = checked;
   currentPage = 1;
   renderGrid();
 }
@@ -2311,9 +2478,12 @@ function renderGrid() {
     const checkHtml = `<div class="card-check" data-check-key="${key}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg></div>`;
     const posterHtml = `<div class="card-poster-wrap">${posterInner}${watchBadge}${checkHtml}</div>`;
 
-    const extraMeta = m.type === 'series' && m.seasons
+    const ql = qualityLabel(m);
+    const extraMeta = (m.type === 'series' && m.seasons
       ? m.seasons > 1 ? t('card_seasons_plural', {n: m.seasons}) : t('card_seasons', {n: m.seasons})
-      : (m.year || '');
+      : (m.year || '')) + (ql ? ` · <span class="card-quality">${ql}</span>` : '');
+    const suggestHtml = sortMode === 'suggest'
+      ? `<div class="card-suggest" title="${esc(suggestInfo(m).reason)}">💡 ${esc(suggestInfo(m).reason)}</div>` : '';
 
     card.innerHTML = `
       ${posterHtml}
@@ -2325,6 +2495,7 @@ function renderGrid() {
           <span>${extraMeta}</span>
           <span class="card-size">${formatSize(m.size)}</span>
         </div>
+        ${suggestHtml}
       </div>`;
 
     // Checkbox click → toggle selection only
@@ -2478,6 +2649,23 @@ function updateSelectionUI() {
 // ─── Delete Modal ─────────────────────────────────────────────
 let pendingTorrents = {}; // key → [{hash, name, ...}]
 
+function renderModalActions(state) {
+  const actions = document.getElementById('modal-actions');
+  actions.style.display = 'flex';
+  if (state === 'done') {
+    actions.innerHTML = `<button class="btn-cancel" onclick="closeModal();finishDelete()">${t('modal_btn_close')}</button>`;
+    return;
+  }
+  const dis = state === 'loading' ? 'disabled' : '';
+  const trashBtn = trashDays > 0
+    ? `<button class="btn-delete" id="modal-confirm-btn" ${dis} onclick="confirmDelete('trash')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg> ${t('btn_trash', {d: trashDays})}</button>`
+    : '';
+  const nowBtn = trashDays > 0
+    ? `<button class="btn-now" ${dis} onclick="confirmDelete('now')">${t('btn_delete_now')}</button>`
+    : `<button class="btn-delete" id="modal-confirm-btn" ${dis} onclick="confirmDelete('now')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg> ${t('btn_delete_all')}</button>`;
+  actions.innerHTML = `<button class="btn-cancel" onclick="closeModal()">${t('btn_cancel')}</button>${nowBtn}${trashBtn}`;
+}
+
 async function openDeleteModal() {
   const items = [...selectedIds].map(key => allMedia.find(m => mediaKey(m) === key)).filter(Boolean);
   if (!items.length) return;
@@ -2485,35 +2673,21 @@ async function openDeleteModal() {
   const modal = document.getElementById('modal-overlay');
   const body = document.getElementById('modal-body');
   const subtitle = document.getElementById('modal-subtitle');
-  const confirmBtn = document.getElementById('modal-confirm-btn');
 
   subtitle.textContent = t('modal_subtitle', {n: items.length, size: formatSize(items.reduce((a,m)=>a+m.size,0))});
-
-  // Show item list
   body.innerHTML = `
-    <div class="delete-list">
-      ${items.map(m => `
-        <div class="delete-item">
-          <span class="card-type-badge ${m.type}" style="position:static;flex-shrink:0">${m.type==='movie'?t('card_type_movie'):t('card_type_series')}</span>
-          <span class="delete-item-title">${esc(m.title)}${m.year?` (${m.year})`:''}</span>
-          <span class="delete-item-meta">${formatSize(m.size)}</span>
-        </div>`).join('')}
-    </div>
     <div class="torrent-info" id="torrent-preview">
       <div class="torrent-info-title">${t('modal_loading_torrents_detail')}</div>
     </div>
     <div class="summary-box">
       <b>1.</b> ${t('delete_explain_1')}<br>
       <b>2.</b> ${t('delete_explain_2')}
+      ${trashDays > 0 ? `<br><b>🗑</b> ${t('delete_explain_trash', {d: trashDays})}` : ''}
     </div>`;
-
+  renderModalActions('loading');
   modal.classList.add('open');
-  confirmBtn.disabled = true;
 
-  // Load torrent preview
   pendingTorrents = {};
-  let allTorrentCount = 0;
-
   await Promise.all(items.map(async m => {
     try {
       const r = await fetch('/api/torrents/preview', {
@@ -2522,29 +2696,30 @@ async function openDeleteModal() {
         body: JSON.stringify({title: m.title, year: m.year, type: m.type, tmdb_id: m.tmdb_id, tvdb_id: m.tvdb_id, native_titles: m.native_titles || [], torrent_hashes: m.torrent_hashes || []})
       });
       const torrents = await r.json();
-      pendingTorrents[mediaKey(m)] = torrents;
-      allTorrentCount += torrents.length;
+      pendingTorrents[mediaKey(m)] = Array.isArray(torrents) ? torrents : [];
     } catch(e) { pendingTorrents[mediaKey(m)] = []; }
   }));
 
-  const allTorrents = Object.values(pendingTorrents).flat();
+  const all = Object.values(pendingTorrents).flat();
+  const warnCount = all.filter(tor => tor.warn).length;
   const preview = document.getElementById('torrent-preview');
-
-  if (allTorrents.length === 0) {
-    preview.innerHTML = `<div class="torrent-info-title">⚠ ${t("torrent_panel_no_torrents")}</div>
-      <div style="color:var(--text-dim);font-size:11px;margin-top:4px">${t('modal_no_torrents_hint')}</div>`;
-  } else {
-    preview.innerHTML = `<div class="torrent-info-title">${t('modal_torrents_to_delete', {n: allTorrents.length})}</div>
-      ${allTorrents.slice(0, 8).map(tor => `
-        <div class="torrent-row">
-          <span class="torrent-name">${esc(tor.name)}</span>
-          <span class="torrent-cat">${esc(tor.category || tor.tags || '—')}</span>
-          <span style="color:var(--yellow);flex-shrink:0">${formatSize(tor.size)}</span>
-        </div>`).join('')}
-      ${allTorrents.length > 8 ? `<div style="color:var(--text-dim);font-size:10px;padding-top:6px">${t('modal_torrents_more', {n: allTorrents.length-8})}</div>` : ''}`;
-  }
-
-  confirmBtn.disabled = false;
+  preview.innerHTML = `
+    ${warnCount ? `<div class="warn-banner">⚠ ${t('warn_seed_banner', {n: warnCount})}</div>` : ''}
+    ${items.map(m => {
+      const tors = pendingTorrents[mediaKey(m)] || [];
+      return `<div class="modal-group">
+        <div class="modal-group-title">${esc(m.title)}${m.year ? ` (${m.year})` : ''}
+          <span>${formatSize(m.size)} · ${tors.length ? t('modal_group_torrents', {n: tors.length}) : t('modal_group_none')}</span>
+        </div>
+        ${tors.map(tor => `
+          <div class="torrent-row">
+            <span class="torrent-name">${esc(tor.name)}</span>
+            <span style="color:var(--yellow);flex-shrink:0">${formatSize(tor.size)}</span>
+            <div style="flex-basis:100%">${seedInfoHtml(tor)}</div>
+          </div>`).join('')}
+      </div>`;
+    }).join('')}`;
+  renderModalActions('ready');
 }
 
 function closeModal() {
@@ -2555,17 +2730,34 @@ function handleOverlayClick(e) {
   if (e.target === document.getElementById('modal-overlay')) closeModal();
 }
 
-async function confirmDelete() {
-  const confirmBtn = document.getElementById('modal-confirm-btn');
+async function confirmDelete(mode = 'now') {
   const body = document.getElementById('modal-body');
   const actions = document.getElementById('modal-actions');
-
-  confirmBtn.disabled = true;
+  const items = [...selectedIds].map(key => allMedia.find(m => mediaKey(m) === key)).filter(Boolean);
+  if (!items.length) return;
   actions.style.display = 'none';
 
-  const items = [...selectedIds].map(key => allMedia.find(m => mediaKey(m) === key)).filter(Boolean);
+  if (mode === 'trash') {
+    try {
+      const r = await fetchTimeout('/api/trash', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({items: items.map(m => mediaPayload(m, pendingTorrents[mediaKey(m)] || []))})
+      }, 30000);
+      const res = await r.json();
+      if (!res.success) throw new Error(res.error || t('toast_error'));
+      items.forEach(m => { m.in_trash = true; selectedIds.delete(mediaKey(m)); });
+      toast(t('toast_trashed', {n: items.length, d: trashDays}), 'success');
+      closeModal();
+      finishDelete();
+      loadTrashInfo();
+    } catch(e) {
+      toast(e.message === 'timeout' ? t('toast_timeout') : (e.message || t('toast_error')), 'error');
+      renderModalActions('ready');
+    }
+    return;
+  }
 
-  // Show progress UI
   body.innerHTML = `
     <div style="padding: 8px 0">
       ${items.map(m => `
@@ -2576,34 +2768,27 @@ async function confirmDelete() {
         </div>`).join('')}
     </div>`;
 
-  let successCount = 0;
-  let errorCount = 0;
-
+  let successCount = 0, errorCount = 0;
   for (const m of items) {
     const key = mediaKey(m);
     const icon = document.getElementById(`icon-${key}`);
     const statusEl = document.getElementById(`status-${key}`);
-    const torrentHashes = (pendingTorrents[key] || []).map(tor => tor.hash);
-
+    const tors = pendingTorrents[key] || [];
     try {
       const r = await fetchTimeout('/api/delete', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({id: m.id, type: m.type, torrent_hashes: torrentHashes, delete_torrent_files: true})
+        body: JSON.stringify(mediaPayload(m, tors))
       }, 60000);
       const result = await r.json();
-
-      if (result.success) {
-        icon.className = 'progress-icon done';
-        icon.textContent = '✓';
-        statusEl.textContent = t('toast_deleted', {n: torrentHashes.length, s: torrentHashes.length!==1?'s':''});
-        statusEl.style.color = 'var(--green)';
-        successCount++;
-        allMedia = allMedia.filter(x => mediaKey(x) !== key);
-        selectedIds.delete(key);
-      } else {
-        throw new Error(result.errors?.join(', ') || t('toast_error'));
-      }
+      if (!result.success) throw new Error(result.errors?.join(', ') || t('toast_error'));
+      icon.className = 'progress-icon done';
+      icon.textContent = '✓';
+      statusEl.textContent = t('toast_deleted', {n: tors.length, s: tors.length !== 1 ? 's' : ''});
+      statusEl.style.color = 'var(--green)';
+      successCount++;
+      allMedia = allMedia.filter(x => mediaKey(x) !== key);
+      selectedIds.delete(key);
     } catch(e) {
       icon.className = 'progress-icon error';
       icon.textContent = '✗';
@@ -2612,11 +2797,7 @@ async function confirmDelete() {
       errorCount++;
     }
   }
-
-  // Done
-  actions.style.display = 'flex';
-  actions.innerHTML = `<button class="btn-cancel" onclick="closeModal();finishDelete()">${t('modal_btn_close')}</button>`;
-
+  renderModalActions('done');
   if (successCount > 0) toast(successCount > 1 ? t('toast_bulk_deleted_plural', {n: successCount}) : t('toast_bulk_deleted', {n: successCount}), 'success');
   if (errorCount > 0) toast(`${errorCount} ${t('toast_error')}`, 'error');
 }
@@ -2665,6 +2846,7 @@ function openTorrentPanel(event, key) {
   document.getElementById('tp-body').innerHTML =
     `<div class="tp-loading"><div class="loading-spinner"></div> ${t('torrent_panel_loading_torrents')}</div>`;
   document.getElementById('tp-full-delete-btn').disabled = true;
+  document.getElementById('tp-now-btn').disabled = true;
 
   // Open
   document.getElementById('tp-overlay').classList.add('open');
@@ -2691,25 +2873,93 @@ function openTorrentPanel(event, key) {
   });
 }
 
-function renderTorrentList(torrents) {
-  tpTorrents = torrents;
-  const body = document.getElementById('tp-body');
+function updatePanelButtons() {
   const btn = document.getElementById('tp-full-delete-btn');
+  const nowBtn = document.getElementById('tp-now-btn');
+  const n = tpTorrents.length;
+  btn.disabled = false;
+  if (trashDays > 0) {
+    btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg> ${t('btn_trash', {d: trashDays})}`;
+    nowBtn.style.display = '';
+    nowBtn.disabled = false;
+    nowBtn.textContent = t('btn_delete_now');
+  } else {
+    nowBtn.style.display = 'none';
+    btn.innerHTML = n
+      ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg> ${n === 1 ? t('torrent_panel_delete_media', {n}) : t('torrent_panel_delete_media_plural', {n})}`
+      : t('torrent_panel_delete_radarr');
+  }
+}
+
+function renderSeasons(body) {
+  const seasons = (tpMedia.season_list || []).filter(se => se.number > 0 || tpMedia.season_list.length > 1);
+  if (tpMedia.type !== 'series' || seasons.length < 2) return;
+  const section = document.createElement('div');
+  section.className = 'season-section';
+  section.innerHTML = `<div class="seerr-section-title">${t('seasons_title')}</div>` + seasons.map(se => {
+    const tors = tpTorrents.filter(tor => (tor.seasons || []).length === 1 && tor.seasons[0] === se.number);
+    return `<div class="season-row">
+      <span class="season-name">${t('season_row', {n: se.number})}</span>
+      <span class="season-meta">${t('season_episodes', {n: se.files})} · ${formatSize(se.size)} · ${tors.length} torrent${tors.length !== 1 ? 's' : ''}</span>
+      <button class="season-del-btn" onclick="deleteSeason(${Number(se.number)}, this)">${t('season_delete_btn')}</button>
+    </div>`;
+  }).join('');
+  body.appendChild(section);
+}
+
+async function deleteSeason(number, btnEl) {
+  const media = tpMedia;
+  const se = (media.season_list || []).find(x => x.number === number);
+  if (!se) return;
+  const tors = tpTorrents.filter(tor => (tor.seasons || []).length === 1 && tor.seasons[0] === number);
+  const warn = tors.filter(tor => tor.warn).length;
+  let msg = t('confirm_season', {n: number, size: formatSize(se.size), k: tors.length});
+  if (warn) msg += '\n\n⚠ ' + t('confirm_seed_warn', {n: warn});
+  if (!confirm(msg)) return;
+  btnEl.disabled = true;
+  btnEl.textContent = '…';
+  try {
+    const r = await fetchTimeout('/api/season/delete', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        id: media.id, season: number, title: media.title, year: media.year, size: se.size,
+        torrent_hashes: tors.map(x => x.hash), torrent_names: tors.map(x => x.name),
+      })
+    }, 60000);
+    const res = await r.json();
+    if (!res.success) throw new Error(res.errors?.join(', ') || t('toast_error'));
+    const gone = new Set(tors.map(x => x.hash));
+    media.season_list = media.season_list.filter(x => x.number !== number);
+    media.size = Math.max(0, (media.size || 0) - (se.size || 0));
+    media.seasons = Math.max(0, (media.seasons || 1) - 1);
+    media.torrent_hashes = (media.torrent_hashes || []).filter(h => !gone.has(h));
+    media.torrent_count = media.torrent_hashes.length;
+    toast(t('toast_season_deleted', {n: number}), 'success');
+    clearSessionCache();
+    renderGrid();
+    openTorrentPanel(null, mediaKey(media));
+  } catch(e) {
+    btnEl.disabled = false;
+    btnEl.textContent = t('season_delete_btn');
+    toast(e.message === 'timeout' ? t('toast_timeout') : (e.message || t('toast_error')), 'error');
+  }
+}
+
+function renderTorrentList(torrents) {
+  tpTorrents = Array.isArray(torrents) ? torrents : [];
+  torrents = tpTorrents;
+  const body = document.getElementById('tp-body');
+  updatePanelButtons();
 
   if (!torrents.length) {
     body.innerHTML = `<div class="tp-empty">${t("torrent_panel_no_torrents")}</div>`;
-    btn.disabled = false;  // can still delete media from Sonarr/Radarr
-    btn.textContent = t('torrent_panel_delete_radarr');
+    renderSeasons(body);
     return;
   }
 
-  btn.disabled = false;
-  btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-    <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
-    <path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-  </svg> ${torrents.length === 1 ? t('torrent_panel_delete_media', {n: torrents.length}) : t('torrent_panel_delete_media_plural', {n: torrents.length})}`;
-
-  body.innerHTML = torrents.map(tor => {
+  const warnCount = torrents.filter(tor => tor.warn).length;
+  body.innerHTML = (warnCount ? `<div class="warn-banner">⚠ ${t('warn_seed_banner', {n: warnCount})}</div>` : '') + torrents.map(tor => {
     const sl = stateLabel(tor.state);
     const trackerBadges = (tor.trackers || []).map(tr =>
       `<span class="t-tracker">${esc(tr)}</span>`).join('');
@@ -2727,8 +2977,10 @@ function renderTorrentList(torrents) {
         <span class="t-state ${sl.cls}">${sl.text}</span>
         ${trackerBadges}
       </div>
+      <div style="margin-top:4px">${seedInfoHtml(tor)}</div>
     </div>`;
   }).join('');
+  renderSeasons(body);
 
   // Fetch Seerr requests in parallel
   const tmdbId = tpMedia.tmdb_id || tpMedia.tvdb_id;
@@ -2767,13 +3019,7 @@ async function deleteSingleTorrent(hash) {
       tpTorrents = tpTorrents.filter(tor => tor.hash !== hash);
       // Update the full delete button label
       const remaining = tpTorrents.length;
-      const delBtn = document.getElementById('tp-full-delete-btn');
-      if (delBtn && remaining > 0) {
-        delBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
-          <path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
-        </svg> ${remaining === 1 ? t('torrent_panel_delete_media', {n: remaining}) : t('torrent_panel_delete_media_plural', {n: remaining})}`;
-      }
+      updatePanelButtons();
       // Update card badge
       const card = document.querySelector(`[data-key="${tpMedia.type}-${tpMedia.id}"]`);
       if (card) {
@@ -2795,59 +3041,57 @@ async function deleteSingleTorrent(hash) {
   }
 }
 
-async function fullDeleteFromPanel() {
+async function fullDeleteFromPanel(mode) {
+  if (!mode) mode = trashDays > 0 ? 'trash' : 'now';
+  const media = tpMedia;
+  const warn = tpTorrents.filter(tor => tor.warn).length;
+  if (warn && !confirm(t('confirm_seed_warn', {n: warn}))) return;
+
   const btn = document.getElementById('tp-full-delete-btn');
-  btn.disabled = true;
-  btn.innerHTML = `<div class="loading-spinner"></div> ${t('torrent_panel_deleting')}`;
-
-  const hashes = tpTorrents.map(tor => tor.hash);
-
-  console.log('[Removarr] fullDeleteFromPanel:', {
-    id: tpMedia?.id, type: tpMedia?.type, title: tpMedia?.title,
-    hashes_count: hashes.length, hashes: hashes.slice(0, 3)
-  });
+  const nowBtn = document.getElementById('tp-now-btn');
+  btn.disabled = true; nowBtn.disabled = true;
+  const busy = mode === 'trash' ? btn : (trashDays > 0 ? nowBtn : btn);
+  busy.innerHTML = `<div class="loading-spinner"></div> ${t('torrent_panel_deleting')}`;
 
   try {
-    const r = await fetchTimeout('/api/delete', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        id: tpMedia.id,
-        type: tpMedia.type,
-        torrent_hashes: hashes,
-        delete_torrent_files: true
-      })
-    }, 60000);
-    console.log('[Removarr] delete response status:', r.status);
-    const res = await r.json();
-    console.log('[Removarr] delete response:', res);
-    if (res.success) {
-      // Auto-delete Seerr requests if any
-      const seerrItems = document.querySelectorAll('#seerr-section .seerr-request-item');
-      seerrItems.forEach(item => {
-        const reqId = item.id.replace('sreq-', '');
-        if (reqId) {
-          fetch(`/api/seerr/request/${reqId}/delete`, { method: 'POST' }).catch(() => {});
-        }
-      });
-      toast(`${tpMedia.title} — ${t('toast_media_deleted')}`, 'success');
-      closeTorrentPanel();
-      // Remove card from DOM
-      const card = document.querySelector(`[data-key="${tpMedia.type}-${tpMedia.id}"]`);
-      if (card) card.remove();
-      allMedia = allMedia.filter(m => !(m.id === tpMedia.id && m.type === tpMedia.type));
-      clearSessionCache(); // force fresh load next time
+    if (mode === 'trash') {
+      const r = await fetchTimeout('/api/trash', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({items: [mediaPayload(media, tpTorrents)]})
+      }, 30000);
+      const res = await r.json();
+      if (!res.success) throw new Error(res.error || t('toast_error'));
+      media.in_trash = true;
+      toast(t('toast_trashed', {n: 1, d: trashDays}), 'success');
+      loadTrashInfo();
     } else {
-      btn.disabled = false;
-      btn.innerHTML = t('torrent_panel_error');
-      toast(t('toast_error'), 'error');
+      const r = await fetchTimeout('/api/delete', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(mediaPayload(media, tpTorrents))
+      }, 60000);
+      const res = await r.json();
+      if (!res.success) throw new Error(res.errors?.join(', ') || t('toast_error'));
+      // Series: Seerr requests listed in the panel are removed here (movies are handled server-side)
+      if (media.type === 'series') {
+        document.querySelectorAll('#seerr-section .seerr-request-item').forEach(item => {
+          const reqId = Number(item.id.replace('sreq-', ''));
+          if (reqId) fetch(`/api/seerr/request/${reqId}/delete`, { method: 'POST' }).catch(() => {});
+        });
+      }
+      allMedia = allMedia.filter(m => !(m.id === media.id && m.type === media.type));
+      toast(`${media.title} — ${t('toast_media_deleted')}`, 'success');
     }
+    closeTorrentPanel();
+    const card = document.querySelector(`[data-key="${media.type}-${media.id}"]`);
+    if (card) card.remove();
+    selectedIds.delete(mediaKey(media));
+    updateSelectionUI();
+    clearSessionCache();
   } catch(e) {
-    console.error('[Removarr] fullDeleteFromPanel error:', e, e.message, e.stack);
-    btn.disabled = false;
-    btn.innerHTML = t('torrent_panel_error');
-    const msg = e.message === 'timeout' ? t('toast_timeout') : `${t('toast_network_error')} (${e.message})`;
-    toast(msg, 'error');
+    updatePanelButtons();
+    toast(e.message === 'timeout' ? t('toast_timeout') : (e.message || t('toast_network_error')), 'error');
   }
 }
 
@@ -3004,6 +3248,7 @@ async function init() {
       if (btn) btn.style.display = '';
     }
   }).catch(() => {});
+  loadTrashInfo();
   // Version tooltip on logo
   fetch('/api/version').then(r => r.json()).then(d => {
     const logo = document.getElementById('logo-text');

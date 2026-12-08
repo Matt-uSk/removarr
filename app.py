@@ -12,11 +12,12 @@ import secrets
 import time
 import unicodedata
 import base64
+import uuid
 import hmac
 from urllib.parse import urlparse
 from werkzeug.security import generate_password_hash, check_password_hash
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 
@@ -762,6 +763,234 @@ def _setup_completed():
     return bool((get_radarr_url() and get_radarr_key()) or (get_sonarr_url() and get_sonarr_key()))
 
 
+# ─── Seed rules (hit & run warnings) ──────────────────────────────────────────
+
+def _num(key, default):
+    try:
+        v = _runtime_settings.get(key)
+        return float(v) if v not in (None, "") else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
+def get_seed_rules():
+    """
+    Global minimum (hours, ratio) + per-tracker overrides.
+    Custom rules: one per line, 'tracker hours ratio' (e.g. 'sharewood 72 1').
+    A torrent is safe once it reached the hours OR the ratio (usual private-tracker rule).
+    """
+    rules = []
+    for line in str(_runtime_settings.get("seed_rules_custom") or "").splitlines():
+        parts = line.replace(",", ".").split()
+        if len(parts) >= 2:
+            try:
+                rules.append({"tracker": parts[0].lower(), "hours": float(parts[1]),
+                              "ratio": float(parts[2]) if len(parts) > 2 else 0.0})
+            except ValueError:
+                continue
+    return {"hours": _num("seed_min_hours", 72), "ratio": _num("seed_min_ratio", 1.0), "custom": rules}
+
+def seed_status(torrent, tracker_domains):
+    """Returns {'warn': bool, 'warn_reason': str, 'rule_hours', 'rule_ratio'} for a qBittorrent torrent."""
+    rules = get_seed_rules()
+    hours, ratio = rules["hours"], rules["ratio"]
+    for r in rules["custom"]:
+        if any(r["tracker"] in d.lower() for d in tracker_domains):
+            hours, ratio = r["hours"], r["ratio"]
+            break
+    progress = float(torrent.get("progress") or 0)
+    seeded_h = int(torrent.get("seeding_time") or 0) / 3600
+    t_ratio  = float(torrent.get("ratio") or 0)
+    if progress < 1:
+        return {"warn": True, "warn_reason": "incomplete", "rule_hours": hours, "rule_ratio": ratio}
+    if hours <= 0 and ratio <= 0:
+        return {"warn": False, "warn_reason": "", "rule_hours": hours, "rule_ratio": ratio}
+    hours_ok = hours > 0 and seeded_h >= hours
+    ratio_ok = ratio > 0 and t_ratio >= ratio
+    if hours_ok or ratio_ok:
+        return {"warn": False, "warn_reason": "", "rule_hours": hours, "rule_ratio": ratio}
+    return {"warn": True, "warn_reason": "seed", "rule_hours": hours, "rule_ratio": ratio}
+
+
+# ─── Seasons (series) ─────────────────────────────────────────────────────────
+
+_SEASON_TOKEN_RE = re.compile(r'^s(\d{1,2})(?:e\d{1,3})*$')
+
+def _torrent_seasons(name):
+    """Season numbers named in a release ('Show.S02.MULTi' → {2}, 'Show.S01E03' → {1})."""
+    found = set()
+    for tok in _slugify(_clean_release_name(name)).split():
+        m = _SEASON_TOKEN_RE.match(tok)
+        if m:
+            found.add(int(m.group(1)))
+    return found
+
+def delete_sonarr_season(series_id, season_number):
+    """Delete all episode files of one season in Sonarr and unmonitor it (no re-download)."""
+    headers = {"X-Api-Key": get_sonarr_key()}
+    base = get_sonarr_url()
+    r = requests.get(f"{base}/api/v3/episodefile", params={"seriesId": series_id}, headers=headers, timeout=15)
+    r.raise_for_status()
+    ids = [f["id"] for f in r.json() if f.get("seasonNumber") == season_number]
+    if ids:
+        r = requests.delete(f"{base}/api/v3/episodefile/bulk", json={"episodeFileIds": ids},
+                            headers=headers, timeout=30)
+        if r.status_code not in (200, 202, 204):
+            return False, 0
+    # Unmonitor the season so Sonarr doesn't grab it again
+    r = requests.get(f"{base}/api/v3/series/{series_id}", headers=headers, timeout=10)
+    if r.ok:
+        series = r.json()
+        for se in series.get("seasons", []):
+            if se.get("seasonNumber") == season_number:
+                se["monitored"] = False
+        requests.put(f"{base}/api/v3/series/{series_id}", json=series, headers=headers, timeout=15)
+    return True, len(ids)
+
+
+# ─── History ──────────────────────────────────────────────────────────────────
+
+HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
+TRASH_FILE   = os.path.join(DATA_DIR, "trash.json")
+_store_lock  = threading.Lock()
+HISTORY_MAX  = 2000
+
+def _load_json_list(path):
+    try:
+        if os.path.exists(path):
+            with open(path) as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception as e:
+        logger.warning(f"Could not read {path}: {e}")
+    return []
+
+def _save_json_list(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+def add_history(entry):
+    with _store_lock:
+        hist = _load_json_list(HISTORY_FILE)
+        hist.insert(0, entry)
+        _save_json_list(HISTORY_FILE, hist[:HISTORY_MAX])
+
+def load_trash():
+    with _store_lock:
+        return _load_json_list(TRASH_FILE)
+
+
+# ─── Cascade delete (shared by immediate delete, trash and season delete) ────
+
+def perform_delete(data, source="immediate"):
+    """
+    data: {id, type, title, year, size, tmdb_id, torrent_hashes, torrent_names}
+    Order matters: Radarr/Sonarr first; torrents and files only if that succeeded.
+    """
+    media_id   = data.get("id")
+    media_type = data.get("type")
+    hashes     = [h for h in (data.get("torrent_hashes") or []) if isinstance(h, str)]
+    results = {"arr_deleted": False, "torrents_deleted": False, "seerr_deleted": 0, "errors": []}
+
+    if media_type == "movie":
+        results["arr_deleted"] = delete_radarr_movie(media_id, delete_files=True)
+    elif media_type == "series":
+        results["arr_deleted"] = delete_sonarr_series(media_id, delete_files=True)
+    if not results["arr_deleted"]:
+        results["errors"].append("Échec suppression dans Radarr/Sonarr — torrents conservés")
+        results["success"] = False
+        return results
+
+    results["torrents_deleted"] = delete_torrents(hashes, delete_files=True) if hashes else True
+    if not results["torrents_deleted"]:
+        results["errors"].append("Échec suppression torrents qBittorrent")
+
+    tmdb_id = data.get("tmdb_id")
+    if tmdb_id and get_seerr_url() and get_seerr_key():
+        try:
+            for req in seerr_get_requests(tmdb_id, media_type):
+                if req.get("id") and seerr_delete_request(req["id"]):
+                    results["seerr_deleted"] += 1
+        except Exception as e:
+            logger.warning(f"Seerr cleanup failed: {type(e).__name__}")
+
+    try:
+        path = get_poster_path(media_type, media_id)
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+    results["success"] = True
+    add_history({
+        "ts": int(time.time()), "source": source,
+        "type": media_type, "id": media_id,
+        "title": data.get("title", ""), "year": data.get("year"),
+        "size": int(data.get("size") or 0),
+        "torrents": [n for n in (data.get("torrent_names") or []) if isinstance(n, str)][:50],
+        "torrent_count": len(hashes),
+        "season": data.get("season"),
+    })
+    _qbit_cache["ts"] = 0  # torrent list changed
+    return results
+
+
+# ─── Trash (delayed deletion) ────────────────────────────────────────────────
+
+def arr_media_exists(media_type, media_id):
+    """True / False (404) / None (could not tell)."""
+    try:
+        if media_type == "movie":
+            r = requests.get(f"{get_radarr_url()}/api/v3/movie/{media_id}",
+                             headers={"X-Api-Key": get_radarr_key()}, timeout=10)
+        else:
+            r = requests.get(f"{get_sonarr_url()}/api/v3/series/{media_id}",
+                             headers={"X-Api-Key": get_sonarr_key()}, timeout=10)
+        if r.status_code == 404:
+            return False
+        return True if r.ok else None
+    except Exception:
+        return None
+
+def trash_days():
+    return max(0.0, _num("trash_days", 7))
+
+def _run_trash_due(force_ids=None, force_all=False):
+    """Execute deletions that are due (or forced). Returns list of results."""
+    now = time.time()
+    with _store_lock:
+        trash = _load_json_list(TRASH_FILE)
+    due = [e for e in trash if force_all or (force_ids and e["entry_id"] in force_ids)
+           or (not force_ids and e["delete_at"] <= now)]
+    done, out = set(), []
+    for e in due:
+        res = perform_delete(e, source="trash")
+        out.append({"entry_id": e["entry_id"], "title": e.get("title"), **res})
+        if res.get("success") or arr_media_exists(e.get("type"), e.get("id")) is False:
+            # deleted, or already gone from Radarr/Sonarr → drop it from the trash
+            # (on a temporary error, e.g. Radarr down, it stays and is retried later)
+            done.add(e["entry_id"])
+    if done:
+        with _store_lock:
+            trash = [e for e in _load_json_list(TRASH_FILE) if e["entry_id"] not in done]
+            _save_json_list(TRASH_FILE, trash)
+    return out
+
+def _trash_worker():
+    time.sleep(30)  # let the app finish starting
+    while True:
+        try:
+            if _setup_completed():
+                for r in _run_trash_due():
+                    logger.info(f"Trash: deleted {r.get('title')} (success={r.get('success')})")
+        except Exception as e:
+            logger.warning(f"Trash worker error: {type(e).__name__}: {e}")
+        time.sleep(300)
+
+threading.Thread(target=_trash_worker, daemon=True, name="trash-worker").start()
+
+
 # ─── Routes ───────────────────────────────────────────────────────────────────
 
 @app.route("/")
@@ -1271,10 +1500,17 @@ def get_media():
             continue
         native_titles = [t["title"] for t in m.get("alternateTitles", []) if t.get("title")]
         mid = m["id"]
+        mf = m.get("movieFile") or {}
+        q  = (mf.get("quality") or {}).get("quality") or {}
+        mi = mf.get("mediaInfo") or {}
         media_list.append({
             "id": mid, "type": "movie",
             "title": m["title"], "year": m.get("year"),
             "size": m.get("sizeOnDisk", 0),
+            "resolution": q.get("resolution") or 0,
+            "quality": q.get("name", ""),
+            "codec": mi.get("videoCodec", ""),
+            "hdr": mi.get("videoDynamicRangeType", "") or mi.get("videoDynamicRange", ""),
             "added": m.get("added", ""),
             "poster": f"/api/poster/movie/{mid}" if poster_cached("movie", mid) else None,
             "genres": m.get("genres", []),
@@ -1299,9 +1535,24 @@ def get_media():
             "tvdb_id": s.get("tvdbId"),
             "native_titles": native_titles,
             "seasons": s.get("statistics", {}).get("seasonCount", 0),
+            "season_list": [
+                {"number": se.get("seasonNumber"),
+                 "size": (se.get("statistics") or {}).get("sizeOnDisk", 0),
+                 "files": (se.get("statistics") or {}).get("episodeFileCount", 0)}
+                for se in s.get("seasons", [])
+                if (se.get("statistics") or {}).get("episodeFileCount", 0)
+            ],
             "torrent_count": 0,
             "torrent_hashes": [],
         })
+
+    # Hide media waiting in the trash
+    trashed = {(e["type"], e["id"]): e for e in load_trash()}
+    for item in media_list:
+        e = trashed.get((item["type"], item["id"]))
+        if e:
+            item["in_trash"] = True
+            item["trash_delete_at"] = e["delete_at"]
 
     media_list.sort(key=lambda x: x["title"].lower())
     return jsonify(media_list)
@@ -1457,12 +1708,18 @@ def preview_torrents():
         result = []
         for t in torrents:
             trackers = get_torrent_trackers(t["hash"])
+            seed = seed_status(t, trackers)
             result.append({
-                "hash":     t["hash"],
-                "name":     t["name"],
-                "size":     t["size"],
-                "state":    t["state"],
-                "trackers": trackers,
+                "hash":         t["hash"],
+                "name":         t["name"],
+                "size":         t["size"],
+                "state":        t["state"],
+                "trackers":     trackers,
+                "ratio":        round(float(t.get("ratio") or 0), 2),
+                "seeding_time": int(t.get("seeding_time") or 0),
+                "progress":     float(t.get("progress") or 0),
+                "seasons":      sorted(_torrent_seasons(t.get("name", ""))),
+                **seed,
             })
         return jsonify(result)
     except Exception as e:
@@ -1482,37 +1739,112 @@ def delete_one_torrent():
 
 @app.route("/api/delete", methods=["POST"])
 def delete_media():
-    data = request.json
-    media_id       = data.get("id")
-    media_type     = data.get("type")
-    torrent_hashes = data.get("torrent_hashes", [])
-    delete_files   = data.get("delete_torrent_files", False)
-    logger.info(f"DELETE request: {media_type} id={media_id} torrents={len(torrent_hashes)} delete_files={delete_files}")
-    results = {"arr_deleted": False, "torrents_deleted": False, "errors": []}
-    if media_type == "movie":
-        results["arr_deleted"] = delete_radarr_movie(media_id, delete_files=True)
-    elif media_type == "series":
-        results["arr_deleted"] = delete_sonarr_series(media_id, delete_files=True)
-    if not results["arr_deleted"]:
-        results["errors"].append("Échec suppression dans Radarr/Sonarr — torrents conservés")
-        results["success"] = False
-        return jsonify(results)
-    if torrent_hashes:
-        results["torrents_deleted"] = delete_torrents(torrent_hashes, delete_files=delete_files)
-        if not results["torrents_deleted"]:
-            results["errors"].append("Échec suppression torrents qBittorrent")
-    else:
-        results["torrents_deleted"] = True
-    results["success"] = results["arr_deleted"]
-    # Clean up poster cache on delete
-    if results["success"]:
-        try:
-            path = get_poster_path(media_type, media_id)
-            if os.path.exists(path):
-                os.remove(path)
-        except Exception as e:
-            logger.warning(f"Could not remove poster cache: {e}")
+    """Immediate cascade delete (Radarr/Sonarr + torrents + files + Seerr), logged in history."""
+    data = request.json or {}
+    logger.info(f"DELETE request: {data.get('type')} id={data.get('id')} torrents={len(data.get('torrent_hashes') or [])}")
+    results = perform_delete(data, source="immediate")
     return jsonify(results)
+
+def _clean_media_payload(d):
+    return {
+        "id": int(d["id"]), "type": d["type"] if d.get("type") in ("movie", "series") else "movie",
+        "title": str(d.get("title", ""))[:300], "year": d.get("year"),
+        "size": int(d.get("size") or 0),
+        "tmdb_id": d.get("tmdb_id"), "tvdb_id": d.get("tvdb_id"),
+        "torrent_hashes": [h for h in (d.get("torrent_hashes") or []) if isinstance(h, str)][:200],
+        "torrent_names": [n for n in (d.get("torrent_names") or []) if isinstance(n, str)][:200],
+    }
+
+@app.route("/api/trash", methods=["GET"])
+def trash_list():
+    return jsonify({"days": trash_days(), "items": load_trash()})
+
+@app.route("/api/trash", methods=["POST"])
+def trash_add():
+    """Put media in the trash: they are deleted automatically after `trash_days`."""
+    items = (request.json or {}).get("items") or []
+    now = time.time()
+    delay = trash_days() * 86400
+    added = []
+    with _store_lock:
+        trash = _load_json_list(TRASH_FILE)
+        existing = {(e["type"], e["id"]) for e in trash}
+        for raw in items:
+            try:
+                e = _clean_media_payload(raw)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (e["type"], e["id"]) in existing:
+                continue
+            e.update({"entry_id": uuid.uuid4().hex, "trashed_at": int(now), "delete_at": int(now + delay)})
+            trash.append(e)
+            added.append(e)
+        _save_json_list(TRASH_FILE, trash)
+    logger.info(f"Trash: added {len(added)} item(s), deletion in {trash_days():g} day(s)")
+    return jsonify({"success": True, "added": len(added), "items": added})
+
+@app.route("/api/trash/<entry_id>/restore", methods=["POST"])
+def trash_restore(entry_id):
+    with _store_lock:
+        trash = _load_json_list(TRASH_FILE)
+        new = [e for e in trash if e["entry_id"] != entry_id]
+        _save_json_list(TRASH_FILE, new)
+    return jsonify({"success": len(new) != len(trash)})
+
+@app.route("/api/trash/<entry_id>/delete-now", methods=["POST"])
+def trash_delete_now(entry_id):
+    res = _run_trash_due(force_ids={entry_id})
+    return jsonify({"success": bool(res) and all(r.get("success") for r in res), "results": res})
+
+@app.route("/api/trash/empty", methods=["POST"])
+def trash_empty():
+    res = _run_trash_due(force_all=True)
+    return jsonify({"success": all(r.get("success") for r in res), "results": res})
+
+@app.route("/api/history")
+def history_list():
+    with _store_lock:
+        hist = _load_json_list(HISTORY_FILE)
+    now = time.time()
+    month_start = time.mktime(time.localtime(now)[:2] + (1, 0, 0, 0, 0, 0, -1))
+    return jsonify({
+        "items": hist,
+        "total_size": sum(h.get("size", 0) for h in hist),
+        "total_count": len(hist),
+        "month_size": sum(h.get("size", 0) for h in hist if h.get("ts", 0) >= month_start),
+        "month_count": sum(1 for h in hist if h.get("ts", 0) >= month_start),
+    })
+
+@app.route("/api/season/delete", methods=["POST"])
+def season_delete():
+    """Delete one season of a series: Sonarr episode files (+ unmonitor) and that season's torrents."""
+    d = request.json or {}
+    try:
+        series_id, season = int(d["id"]), int(d["season"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"success": False, "error": "id and season required"}), 400
+    hashes = [h for h in (d.get("torrent_hashes") or []) if isinstance(h, str)]
+    try:
+        ok, n_files = delete_sonarr_season(series_id, season)
+    except Exception as e:
+        logger.warning(f"Season delete failed: {type(e).__name__}")
+        ok, n_files = False, 0
+    if not ok:
+        return jsonify({"success": False, "errors": ["Échec suppression dans Sonarr — torrents conservés"]})
+    t_ok = delete_torrents(hashes, delete_files=True) if hashes else True
+    _qbit_cache["ts"] = 0
+    add_history({
+        "ts": int(time.time()), "source": "season", "type": "series", "id": series_id,
+        "title": str(d.get("title", ""))[:300], "year": d.get("year"), "season": season,
+        "size": int(d.get("size") or 0),
+        "torrents": [n for n in (d.get("torrent_names") or []) if isinstance(n, str)][:50],
+        "torrent_count": len(hashes),
+    })
+    return jsonify({"success": True, "files_deleted": n_files, "torrents_deleted": t_ok})
+
+@app.route("/activity")
+def activity_page():
+    return render_template("activity.html")
 
 @app.route("/api/stats")
 def get_stats():
@@ -1588,6 +1920,10 @@ def get_settings():
         "removarr_username": _get_auth_username(),
         "removarr_password": MASKED if _get_password() else "",
         "removarr_allowed_ips": _runtime_settings.get("removarr_allowed_ips") or os.environ.get("REMOVARR_ALLOWED_IPS", ""),
+        "trash_days":        trash_days(),
+        "seed_min_hours":    get_seed_rules()["hours"],
+        "seed_min_ratio":    get_seed_rules()["ratio"],
+        "seed_rules_custom": _runtime_settings.get("seed_rules_custom", ""),
         "source": "file" if _runtime_settings else "env",
         "auth_enabled": _auth_required(),
     })
@@ -1605,6 +1941,7 @@ def update_settings():
         "tmdb_api_key", "seerr_url", "seerr_api_key",
         "tautulli_url", "tautulli_api_key", "plex_url", "plex_token",
         "removarr_username", "removarr_allowed_ips",
+        "trash_days", "seed_min_hours", "seed_min_ratio", "seed_rules_custom",
     }
     merged = dict(_runtime_settings)
     for key, val in data.items():
@@ -1617,8 +1954,13 @@ def update_settings():
             if not val_str:
                 continue  # empty secret — keep existing value
             merged[key] = _encrypt(val_str)
+        elif key in ("trash_days", "seed_min_hours", "seed_min_ratio"):
+            try:
+                merged[key] = max(0.0, float(val_str.replace(",", "."))) if val_str else 0.0
+            except ValueError:
+                return jsonify({"success": False, "error": f"Invalid number for {key}"}), 400
         else:
-            merged[key] = val_str
+            merged[key] = val_str[:5000]
 
     # Password: empty or masked = unchanged (auth can no longer be disabled by accident)
     pw_val = str(data.get("removarr_password") or "")

@@ -17,6 +17,14 @@
   <a href="https://ko-fi.com/mattusk"><img src="https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
 
+<p align="center">
+  🇬🇧 English · <a href="README.fr.md">🇫🇷 Français</a>
+</p>
+
+<p align="center">
+  <img src="assets/screenshot.jpg" alt="Removarr screenshot" width="900">
+</p>
+
 ---
 
 > [!IMPORTANT]

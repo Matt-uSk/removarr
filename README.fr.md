@@ -17,6 +17,14 @@
   <a href="https://ko-fi.com/mattusk"><img src="https://img.shields.io/badge/Ko--fi-Offrir%20un%20caf%C3%A9-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
 
+<p align="center">
+  <a href="README.md">🇬🇧 English</a> · 🇫🇷 Français
+</p>
+
+<p align="center">
+  <img src="assets/screenshot.jpg" alt="Capture d'écran Removarr" width="900">
+</p>
+
 ---
 
 > [!IMPORTANT]

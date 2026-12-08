@@ -4,6 +4,14 @@ All notable changes to Removarr are documented here.
 
 ---
 
+## v1.9.0 (2026-12-08)
+
+**Features**
+- **Plex watch history**: when Tautulli isn't configured, watch badges, "never watched" filter and suggestions use Plex's own history (matched by TMDB/TVDB id; Plex only records completed plays)
+- **Jellyfin — BETA, untested**: library filter/sort and watch history for all users, configurable in the setup wizard and settings. Written from the Jellyfin API documentation and tested with mocked responses only — never run against a real Jellyfin server. Feedback welcome
+- Watch history priority: Tautulli > Plex > Jellyfin; libraries from Plex and Jellyfin are merged when both are configured
+- Plex and Jellyfin now shown in the services dropdown
+
 ## v1.8.0 (2026-12-08)
 
 **Features**

@@ -17,7 +17,7 @@ import hmac
 from urllib.parse import urlparse
 from werkzeug.security import generate_password_hash, check_password_hash
 
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 
@@ -70,7 +70,7 @@ _fernet = Fernet(_fernet_key)
 # Fields that are encrypted at rest in settings.json
 ENCRYPTED_FIELDS = {
     "radarr_api_key", "sonarr_api_key", "qbit_password", "qbit_api_key",
-    "tmdb_api_key", "seerr_api_key", "tautulli_api_key", "plex_token",
+    "tmdb_api_key", "seerr_api_key", "tautulli_api_key", "plex_token", "jellyfin_api_key",
 }
 
 def _encrypt(value):
@@ -1189,13 +1189,14 @@ def fetch_plex_library_media(section_id):
                          headers=_plex_headers(), timeout=60)
         r.raise_for_status()
         data = r.json().get("MediaContainer", {}).get("Metadata", [])
-        return [{"title": m.get("title", ""), "ids": _plex_ids(m)} for m in data]
+        return [{"title": m.get("title", ""), "ids": _plex_ids(m), "rating_key": str(m.get("ratingKey", ""))}
+                for m in data]
     except Exception as e:
         logger.warning(f"Plex library {section_id} fetch failed: {type(e).__name__}")
         return []
 
 # Plex library mapping caches
-_plex_map = {"by_id": {}, "by_title": {}}
+_plex_map = {"by_id": {}, "by_title": {}, "by_rk": {}}
 _plex_map_ts = 0
 _plex_map_lock = threading.Lock()
 _plex_libs = {}
@@ -1220,12 +1221,14 @@ def get_plex_library_map_cached():
     """
     global _plex_map, _plex_map_ts
     if not plex_configured():
-        return {"by_id": {}, "by_title": {}}
+        return {"by_id": {}, "by_title": {}, "by_rk": {}}
     with _plex_map_lock:
         if time.time() - _plex_map_ts > PLEX_CACHE_TTL:
-            by_id, by_title = {}, {}
+            by_id, by_title, by_rk = {}, {}, {}
             for section_id, lib_name in get_plex_libraries_cached().items():
                 for m in fetch_plex_library_media(section_id):
+                    if m["rating_key"]:
+                        by_rk[m["rating_key"]] = m["ids"]
                     for key in m["ids"]:
                         libs = by_id.setdefault(key, [])
                         if lib_name not in libs:
@@ -1235,23 +1238,220 @@ def get_plex_library_map_cached():
                         libs = by_title.setdefault(slug, [])
                         if lib_name not in libs:
                             libs.append(lib_name)
-            _plex_map = {"by_id": by_id, "by_title": by_title}
+            _plex_map = {"by_id": by_id, "by_title": by_title, "by_rk": by_rk}
             _plex_map_ts = time.time()
             logger.info(f"Plex: mapped {len(by_id)} ids / {len(by_title)} titles to libraries")
         return _plex_map
 
+def _media_id_key(item):
+    """('tmdb', id) for movies, ('tvdb', id) for series — how media servers are matched."""
+    if item.get("type") == "movie" and item.get("tmdb_id"):
+        return ("tmdb", str(item["tmdb_id"]))
+    if item.get("type") == "series" and item.get("tvdb_id"):
+        return ("tvdb", str(item["tvdb_id"]))
+    return None
+
+def _libs_from_map(pm, item):
+    key = _media_id_key(item)
+    if key and pm["by_id"].get(key):
+        return pm["by_id"][key]
+    return pm["by_title"].get(_slugify(item.get("title", "")), [])
+
 def plex_libraries_for(item):
     """Plex library names containing this Radarr/Sonarr item."""
-    pm = get_plex_library_map_cached()
-    if item.get("type") == "movie" and item.get("tmdb_id"):
-        libs = pm["by_id"].get(("tmdb", str(item["tmdb_id"])))
-        if libs:
-            return libs
-    if item.get("type") == "series" and item.get("tvdb_id"):
-        libs = pm["by_id"].get(("tvdb", str(item["tvdb_id"])))
-        if libs:
-            return libs
-    return pm["by_title"].get(_slugify(item.get("title", "")), [])
+    return _libs_from_map(get_plex_library_map_cached(), item)
+
+def _add_watch(agg, key, ts):
+    e = agg.setdefault(key, {"last_watched": 0, "play_count": 0})
+    e["play_count"] += 1
+    if ts and ts > e["last_watched"]:
+        e["last_watched"] = ts
+
+def fetch_plex_history():
+    """
+    Watch history from Plex itself (fallback when Tautulli isn't configured).
+    Only completed plays are recorded by Plex. Returns {('tmdb'|'tvdb', id): {last_watched, play_count}}.
+    """
+    if not plex_configured():
+        return {}
+    by_rk = get_plex_library_map_cached()["by_rk"]
+    agg, start, size = {}, 0, 1000
+    try:
+        while start < 50000:
+            r = requests.get(f"{get_plex_url()}/status/sessions/history/all",
+                             params={"sort": "viewedAt:desc",
+                                     "X-Plex-Container-Start": start, "X-Plex-Container-Size": size},
+                             headers=_plex_headers(), timeout=30)
+            r.raise_for_status()
+            items = r.json().get("MediaContainer", {}).get("Metadata", []) or []
+            for h in items:
+                if h.get("type") == "episode":
+                    rk = str(h.get("grandparentRatingKey") or (h.get("grandparentKey") or "").rsplit("/", 1)[-1])
+                else:
+                    rk = str(h.get("ratingKey") or "")
+                for key in by_rk.get(rk, ()):
+                    _add_watch(agg, key, int(h.get("viewedAt") or 0))
+            if len(items) < size:
+                break
+            start += size
+        logger.info(f"Plex: watch history for {len(agg)} ids")
+    except Exception as e:
+        logger.warning(f"Plex history fetch failed: {type(e).__name__}")
+    return agg
+
+
+# ─── Jellyfin (BETA — not tested on a real server) ───────────────────────────
+
+def get_jellyfin_url():
+    return _cfg("jellyfin_url", "JELLYFIN_URL", "").rstrip("/")
+
+def get_jellyfin_key():
+    return _cfg("jellyfin_api_key", "JELLYFIN_API_KEY", "")
+
+def jellyfin_configured():
+    return bool(get_jellyfin_url() and get_jellyfin_key())
+
+def _jf_headers(key=None):
+    return {"X-Emby-Token": key if key is not None else get_jellyfin_key(), "Accept": "application/json"}
+
+def _jf_get(path, params=None, timeout=30):
+    r = requests.get(f"{get_jellyfin_url()}{path}", params=params, headers=_jf_headers(), timeout=timeout)
+    r.raise_for_status()
+    return r.json()
+
+def _jf_ids(item):
+    ids = set()
+    for src, val in (item.get("ProviderIds") or {}).items():
+        s = src.lower()
+        if s in ("tmdb", "tvdb") and str(val).isdigit():
+            ids.add((s, str(val)))
+    return ids
+
+_jf_map = {"by_id": {}, "by_title": {}, "by_item": {}, "libs": {}}
+_jf_map_ts = 0
+_jf_lock = threading.Lock()
+
+def get_jellyfin_map_cached():
+    """Jellyfin libraries and their items (TMDB/TVDB ids), refreshed every 10 min."""
+    global _jf_map, _jf_map_ts
+    empty = {"by_id": {}, "by_title": {}, "by_item": {}, "libs": {}}
+    if not jellyfin_configured():
+        return empty
+    with _jf_lock:
+        if time.time() - _jf_map_ts > PLEX_CACHE_TTL:
+            by_id, by_title, by_item, libs = {}, {}, {}, {}
+            try:
+                for lib in _jf_get("/Library/VirtualFolders", timeout=10) or []:
+                    if lib.get("CollectionType") not in ("movies", "tvshows", None):
+                        continue
+                    lib_id, lib_name = lib.get("ItemId"), lib.get("Name", "")
+                    if not lib_id or not lib_name:
+                        continue
+                    libs[lib_id] = lib_name
+                    data = _jf_get("/Items", {"ParentId": lib_id, "Recursive": "true",
+                                              "IncludeItemTypes": "Movie,Series", "Fields": "ProviderIds",
+                                              "EnableImages": "false", "EnableUserData": "false"}, timeout=60)
+                    for it in data.get("Items", []):
+                        ids = _jf_ids(it)
+                        by_item[it.get("Id")] = ids
+                        for key in ids:
+                            names = by_id.setdefault(key, [])
+                            if lib_name not in names:
+                                names.append(lib_name)
+                        slug = _slugify(it.get("Name", ""))
+                        if slug:
+                            names = by_title.setdefault(slug, [])
+                            if lib_name not in names:
+                                names.append(lib_name)
+                logger.info(f"Jellyfin: {len(libs)} libraries, {len(by_item)} items")
+            except Exception as e:
+                logger.warning(f"Jellyfin libraries fetch failed: {type(e).__name__}")
+            _jf_map = {"by_id": by_id, "by_title": by_title, "by_item": by_item, "libs": libs}
+            _jf_map_ts = time.time()
+        return _jf_map
+
+def jellyfin_libraries_for(item):
+    return _libs_from_map(get_jellyfin_map_cached(), item)
+
+def _iso_to_ts(s):
+    """'2024-05-01T20:15:30.1234567Z' → unix timestamp (UTC). Jellyfin dates are UTC."""
+    try:
+        import calendar
+        return int(calendar.timegm(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S")))
+    except Exception:
+        return 0
+
+def fetch_jellyfin_history():
+    """Played movies/episodes for every Jellyfin user. Returns {('tmdb'|'tvdb', id): {last_watched, play_count}}."""
+    if not jellyfin_configured():
+        return {}
+    jm = get_jellyfin_map_cached()
+    agg = {}
+    try:
+        for user in _jf_get("/Users", timeout=10) or []:
+            uid = user.get("Id")
+            if not uid:
+                continue
+            for item_type in ("Movie", "Episode"):
+                data = _jf_get(f"/Users/{uid}/Items", {
+                    "Recursive": "true", "IncludeItemTypes": item_type, "Filters": "IsPlayed",
+                    "Fields": "ProviderIds", "EnableImages": "false"}, timeout=60)
+                for it in data.get("Items", []):
+                    ud = it.get("UserData") or {}
+                    ts = _iso_to_ts(ud.get("LastPlayedDate")) if ud.get("LastPlayedDate") else 0
+                    plays = max(1, int(ud.get("PlayCount") or 1))
+                    keys = _jf_ids(it) if item_type == "Movie" else jm["by_item"].get(it.get("SeriesId"), set())
+                    for key in keys:
+                        for _ in range(plays):
+                            _add_watch(agg, key, ts)
+        logger.info(f"Jellyfin: watch history for {len(agg)} ids")
+    except Exception as e:
+        logger.warning(f"Jellyfin history fetch failed: {type(e).__name__}")
+    return agg
+
+
+# ─── Media server facade: libraries + watch history from whatever is configured ─
+
+def library_names_for(item):
+    names = []
+    for n in plex_libraries_for(item) + jellyfin_libraries_for(item):
+        if n not in names:
+            names.append(n)
+    return names
+
+def all_library_names():
+    names = set(get_plex_libraries_cached().values()) | set(get_jellyfin_map_cached()["libs"].values())
+    return sorted(names)
+
+def watch_source():
+    """Priority: Tautulli (richest) > Plex > Jellyfin."""
+    if tautulli_configured():
+        return "tautulli"
+    if plex_configured():
+        return "plex"
+    if jellyfin_configured():
+        return "jellyfin"
+    return None
+
+_server_hist = {"data": {}, "ts": 0, "source": None}
+_server_hist_lock = threading.Lock()
+
+def get_server_history_cached(source):
+    with _server_hist_lock:
+        if _server_hist["source"] != source or time.time() - _server_hist["ts"] > 300:
+            _server_hist["data"] = fetch_plex_history() if source == "plex" else fetch_jellyfin_history()
+            _server_hist["ts"] = time.time()
+            _server_hist["source"] = source
+        return _server_hist["data"]
+
+def watch_info_for(item):
+    src = watch_source()
+    if src == "tautulli":
+        return lookup_tautulli(item.get("title", ""), get_tautulli_history_cached())
+    if src in ("plex", "jellyfin"):
+        key = _media_id_key(item)
+        return get_server_history_cached(src).get(key) if key else None
+    return None
 
 # Module-level cache for Tautulli history (refreshed with media enrichment)
 _tautulli_cache = {}
@@ -1321,6 +1521,16 @@ def status():
             results["plex"] = {"ok": False, "configured": True}
     else:
         results["plex"] = {"ok": False, "configured": False}
+    # Jellyfin (BETA)
+    if jellyfin_configured():
+        try:
+            r = requests.get(f"{get_jellyfin_url()}/System/Info", headers=_jf_headers(), timeout=5)
+            results["jellyfin"] = {"ok": r.status_code == 200, "configured": True}
+        except Exception:
+            results["jellyfin"] = {"ok": False, "configured": True}
+    else:
+        results["jellyfin"] = {"ok": False, "configured": False}
+    results["watch_source"] = watch_source()
     return jsonify(results)
 
 
@@ -1363,7 +1573,7 @@ def run_setup():
                 "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
                 "tmdb_api_key", "seerr_url", "seerr_api_key",
                 "tautulli_url", "tautulli_api_key",
-                "plex_url", "plex_token"]:
+                "plex_url", "plex_token", "jellyfin_url", "jellyfin_api_key"]:
         val = data.get(key, "").strip()
         if val:
             if key in ENCRYPTED_FIELDS:
@@ -1433,6 +1643,10 @@ def setup_test_service():
             r = requests.get(f"{url}/identity",
                              headers={"X-Plex-Token": token, "Accept": "application/json"}, timeout=5)
             return jsonify({"ok": r.status_code == 200})
+        elif service == "jellyfin":
+            url = data.get("url", "").rstrip("/")
+            r = requests.get(f"{url}/System/Info", headers=_jf_headers(data.get("api_key", "")), timeout=5)
+            return jsonify({"ok": r.status_code == 200})
         else:
             return jsonify({"ok": False, "error": "Unknown service"})
     except requests.exceptions.ConnectionError:
@@ -1450,9 +1664,8 @@ def get_version():
 
 @app.route("/api/libraries")
 def get_libraries():
-    """Return list of Plex library names."""
-    libs = get_plex_libraries_cached()
-    return jsonify({"libraries": sorted(set(libs.values()))})
+    """Library names from Plex and/or Jellyfin."""
+    return jsonify({"libraries": all_library_names()})
 
 
 @app.route("/api/locales")
@@ -1624,11 +1837,9 @@ def enrich_media():
         t_match_total += time.time() - t3
 
         # Tautulli watch history
-        tautulli_history = get_tautulli_history_cached()
-        watch_info = lookup_tautulli(item["title"], tautulli_history)
-
-        # Plex library mapping (by TMDB/TVDB id, title fallback)
-        lib_names = plex_libraries_for(item)
+        # Watch history (Tautulli > Plex > Jellyfin) and media server libraries
+        watch_info = watch_info_for(item)
+        lib_names = library_names_for(item)
 
         results.append({
             "id":             media_id,
@@ -1917,6 +2128,8 @@ def get_settings():
         "tautulli_api_key": MASKED if has_val("tautulli_api_key", "TAUTULLI_API_KEY") else "",
         "plex_url":         _cfg("plex_url",         "PLEX_URL",         ""),
         "plex_token":       MASKED if has_val("plex_token", "PLEX_TOKEN") else "",
+        "jellyfin_url":     _cfg("jellyfin_url",     "JELLYFIN_URL",     ""),
+        "jellyfin_api_key": MASKED if has_val("jellyfin_api_key", "JELLYFIN_API_KEY") else "",
         "removarr_username": _get_auth_username(),
         "removarr_password": MASKED if _get_password() else "",
         "removarr_allowed_ips": _runtime_settings.get("removarr_allowed_ips") or os.environ.get("REMOVARR_ALLOWED_IPS", ""),
@@ -1940,6 +2153,7 @@ def update_settings():
         "qbit_url", "qbit_username", "qbit_password", "qbit_api_key",
         "tmdb_api_key", "seerr_url", "seerr_api_key",
         "tautulli_url", "tautulli_api_key", "plex_url", "plex_token",
+        "jellyfin_url", "jellyfin_api_key",
         "removarr_username", "removarr_allowed_ips",
         "trash_days", "seed_min_hours", "seed_min_ratio", "seed_rules_custom",
     }
@@ -2062,6 +2276,21 @@ def test_service(service):
                 except Exception:
                     pass
             return jsonify({"ok": ok, "name": server_name, "status": r.status_code})
+
+        elif service == "jellyfin":
+            url = val("jellyfin_url", "JELLYFIN_URL", "").rstrip("/")
+            key = val("jellyfin_api_key", "JELLYFIN_API_KEY")
+            if not url:
+                return jsonify({"ok": False, "error": "URL non configurée"})
+            r = requests.get(f"{url}/System/Info", headers=_jf_headers(key), timeout=5)
+            ok = r.status_code == 200
+            name = None
+            if ok:
+                try:
+                    name = r.json().get("ServerName")
+                except Exception:
+                    pass
+            return jsonify({"ok": ok, "name": name, "status": r.status_code})
 
         elif service == "plex":
             url = val("plex_url", "PLEX_URL", "").rstrip("/")

@@ -41,6 +41,10 @@ services:
       - PLEX_URL=http://192.168.1.10:32400
       - PLEX_TOKEN=your_plex_token
 
+      # ── Jellyfin (BETA, untested: libraries + watch history) ─
+      # - JELLYFIN_URL=http://192.168.1.10:8096
+      # - JELLYFIN_API_KEY=your_jellyfin_api_key
+
       # ── Security ────────────────────────────────────────────────
       # Auto-generated and stored in /data/secret_key if not set
       # - SECRET_KEY=a_long_random_string

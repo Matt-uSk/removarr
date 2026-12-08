@@ -228,5 +228,6 @@
   "settings_seed_hint": "Warns when a torrent reached neither the time nor the ratio. 0 and 0 = no warning.",
   "settings_seed_custom": "Per-tracker rules",
   "settings_seed_custom_hint": "One rule per line: tracker hours ratio (e.g. \"sharewood 72 1\")",
-  "stat_month_count": "{n} item(s)"
+  "stat_month_count": "{n} item(s)",
+  "settings_jellyfin_beta": "BETA — not tested against a real Jellyfin server (libraries + watch history). Feedback welcome."
 }

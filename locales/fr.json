@@ -228,5 +228,6 @@
   "settings_seed_hint": "Avertissement si un torrent n'a atteint ni la durée ni le ratio. 0 et 0 = pas d'avertissement.",
   "settings_seed_custom": "Règles par tracker",
   "settings_seed_custom_hint": "Une règle par ligne : tracker heures ratio (ex. « sharewood 72 1 »)",
-  "stat_month_count": "{n} média(s)"
+  "stat_month_count": "{n} média(s)",
+  "settings_jellyfin_beta": "BETA — intégration non testée sur un vrai serveur Jellyfin (bibliothèques + historique de lecture). Retours bienvenus."
 }

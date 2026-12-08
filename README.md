@@ -54,10 +54,11 @@
 ### Integrations
 - **Radarr** / **Sonarr** — library management + file deletion
 - **qBittorrent** — torrent + file deletion, API key authentication on v5.2.0+ (username/password still supported)
-- **Plex** — library filter and sort (connect with your Plex token)
+- **Plex** — library filter and sort, and watch history when Tautulli isn't configured (connect with your Plex token)
+- **Jellyfin** — ⚠️ **BETA, untested**: library filter and watch history. Written from the Jellyfin API docs, never run against a real Jellyfin server — feedback welcome
 - **TMDB** — HD posters + alternate title matching
 - **Seerr / Overseerr** — automatic request cleanup on delete
-- **Tautulli** — watch history badges (never watched, last watched, play count)
+- **Tautulli** — watch history badges (never watched, last watched, play count). Priority for watch history: Tautulli > Plex > Jellyfin
 
 ### Performance
 - Full library scan of 700 items in **~9 seconds** (inverted word index, multi-level caching)
@@ -155,7 +156,8 @@ All settings can also be passed as env vars (useful for automation). The setup w
 | `TMDB_API_KEY` | TMDB API key or Bearer v4 token |
 | `SEERR_URL` / `SEERR_API_KEY` | Seerr/Overseerr connection |
 | `TAUTULLI_URL` / `TAUTULLI_API_KEY` | Tautulli connection |
-| `PLEX_URL` / `PLEX_TOKEN` | Plex connection (for library filter) |
+| `PLEX_URL` / `PLEX_TOKEN` | Plex connection (library filter, watch history fallback) |
+| `JELLYFIN_URL` / `JELLYFIN_API_KEY` | Jellyfin connection — BETA, untested |
 | `REMOVARR_PASSWORD` | Login password (fallback if not set via UI) |
 | `REMOVARR_ALLOWED_IPS` | IP whitelist, e.g. `192.168.0.0/24,10.0.0.1` |
 | `SECRET_KEY` | Encryption + session key (auto-generated in `/data/secret_key` if not set) |

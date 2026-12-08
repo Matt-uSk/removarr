@@ -54,10 +54,11 @@
 ### Intégrations
 - **Radarr** / **Sonarr** — gestion de la bibliothèque + suppression des fichiers
 - **qBittorrent** — suppression des torrents + fichiers, authentification par clé API en v5.2.0+ (utilisateur/mot de passe toujours possibles)
-- **Plex** — filtre et tri par bibliothèque (connexion via token Plex)
+- **Plex** — filtre et tri par bibliothèque, et historique de lecture si Tautulli n'est pas configuré (connexion via token Plex)
+- **Jellyfin** — ⚠️ **BETA, non testé** : filtre par bibliothèque et historique de lecture. Écrit d'après la doc de l'API Jellyfin, jamais lancé contre un vrai serveur — retours bienvenus
 - **TMDB** — posters HD + matching des titres alternatifs
 - **Seerr / Overseerr** — nettoyage automatique des demandes à la suppression
-- **Tautulli** — badges d'historique de lecture (jamais vu, dernier visionnage, nombre de lectures)
+- **Tautulli** — badges d'historique de lecture (jamais vu, dernier visionnage, nombre de lectures). Priorité pour l'historique : Tautulli > Plex > Jellyfin
 
 ### Performance
 - Scan complet de 700 items en **~9 secondes** (index inversé par mots, cache multi-niveaux)
@@ -155,7 +156,8 @@ Tous les réglages peuvent aussi être passés en variables d'environnement (uti
 | `TMDB_API_KEY` | Clé API TMDB ou Bearer Token v4 |
 | `SEERR_URL` / `SEERR_API_KEY` | Connexion Seerr/Overseerr |
 | `TAUTULLI_URL` / `TAUTULLI_API_KEY` | Connexion Tautulli |
-| `PLEX_URL` / `PLEX_TOKEN` | Connexion Plex (pour filtre par bibliothèque) |
+| `PLEX_URL` / `PLEX_TOKEN` | Connexion Plex (filtre par bibliothèque, historique de secours) |
+| `JELLYFIN_URL` / `JELLYFIN_API_KEY` | Connexion Jellyfin — BETA, non testé |
 | `REMOVARR_PASSWORD` | Mot de passe (fallback si non configuré via l'UI) |
 | `REMOVARR_ALLOWED_IPS` | Whitelist IP, ex : `192.168.0.0/24,10.0.0.1` |
 | `SECRET_KEY` | Clé de chiffrement + sessions (générée dans `/data/secret_key` si absente) |

@@ -613,6 +613,33 @@
       </div>
     </div>
 
+    <div class="setup-card">
+      <div class="setup-card-header">
+        <span class="icon">🪼</span> Jellyfin
+        <span class="badge" style="color:var(--yellow);border-color:rgba(245,197,24,.35)">BETA · non testé</span>
+      </div>
+      <div class="field-hint" style="color:var(--yellow);margin-bottom:12px">⚠️ Intégration non testée sur un vrai serveur Jellyfin. Bibliothèques et historique de lecture. Retours bienvenus.</div>
+      <div class="field-row">
+        <div class="field">
+          <label>URL</label>
+          <input type="text" id="s-jellyfin-url" placeholder="http://192.168.0.x:8096">
+        </div>
+        <div class="field">
+          <label>Clé API</label>
+          <div class="secret-wrap">
+            <input type="password" id="s-jellyfin-key" placeholder="Tableau de bord → Clés API">
+            <button type="button" class="toggle-eye" onclick="toggleEye('s-jellyfin-key', this)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="test-inline">
+        <button class="test-btn" onclick="testSetup('jellyfin')">Tester</button>
+        <span class="test-result" id="tr-jellyfin"></span>
+      </div>
+    </div>
+
     <div class="wizard-nav">
       <button class="btn-back" onclick="goStep(2)">← Retour</button>
       <button class="btn-skip" onclick="finishSetup()" style="margin-right:8px">Passer</button>
@@ -713,6 +740,9 @@ async function testSetup(service) {
   } else if (service === 'plex') {
     payload.url = document.getElementById('s-plex-url').value;
     payload.token = document.getElementById('s-plex-token').value;
+  } else if (service === 'jellyfin') {
+    payload.url = document.getElementById('s-jellyfin-url').value;
+    payload.api_key = document.getElementById('s-jellyfin-key').value;
   }
 
   try {
@@ -759,6 +789,8 @@ async function finishSetup() {
     tautulli_api_key: document.getElementById('s-tautulli-key').value,
     plex_url:       document.getElementById('s-plex-url').value,
     plex_token:     document.getElementById('s-plex-token').value,
+    jellyfin_url:   document.getElementById('s-jellyfin-url').value,
+    jellyfin_api_key: document.getElementById('s-jellyfin-key').value,
   };
 
   try {

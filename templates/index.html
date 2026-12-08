@@ -1527,6 +1527,8 @@
         <div class="svc-row"><span class="svc-dot" id="dot-qbit"></span><span class="svc-name">qBittorrent</span></div>
         <div class="svc-row" id="row-seerr" style="display:none"><span class="svc-dot" id="dot-seerr"></span><span class="svc-name">Seerr</span></div>
         <div class="svc-row" id="row-tautulli" style="display:none"><span class="svc-dot" id="dot-tautulli"></span><span class="svc-name">Tautulli</span></div>
+        <div class="svc-row" id="row-plex" style="display:none"><span class="svc-dot" id="dot-plex"></span><span class="svc-name">Plex</span></div>
+        <div class="svc-row" id="row-jellyfin" style="display:none"><span class="svc-dot" id="dot-jellyfin"></span><span class="svc-name">Jellyfin <small style="opacity:.6">BETA</small></span></div>
       </div>
     </div>
     <a href="/activity" class="settings-pill" id="nav-activity">
@@ -2008,27 +2010,20 @@ async function checkStatus() {
     _setSvc('radarr', !!data.radarr?.ok);
     _setSvc('sonarr', !!data.sonarr?.ok);
     _setSvc('qbit',   !!data.qbittorrent?.ok);
-    // Tautulli
+    // Watch history: Tautulli > Plex > Jellyfin (tautulliEnabled = "a watch history source exists")
     const wasEnabled = tautulliEnabled;
-    if (data.tautulli?.configured) {
-      tautulliEnabled = true;
-      _setSvc('tautulli', !!data.tautulli.ok);
-      document.getElementById('watch-filter').style.display = '';
-      // Load Plex libraries for filter dropdown
-      loadLibraries();
-    } else {
-      tautulliEnabled = false;
-      _setSvc('tautulli', false, false);
-      document.getElementById('watch-filter').style.display = 'none';
-    }
-    // Plex
-    if (data.plex?.configured) {
-      _setSvc('plex', !!data.plex.ok);
+    tautulliEnabled = !!data.watch_source;
+    document.getElementById('watch-filter').style.display = tautulliEnabled ? '' : 'none';
+    _setSvc('tautulli', !!data.tautulli?.ok, !!data.tautulli?.configured);
+    _setSvc('plex', !!data.plex?.ok, !!data.plex?.configured);
+    _setSvc('jellyfin', !!data.jellyfin?.ok, !!data.jellyfin?.configured);
+    // Libraries (Plex and/or Jellyfin)
+    if (data.plex?.configured || data.jellyfin?.configured) {
       loadLibraries();
       document.getElementById('dup-filter').style.display = '';
     } else {
-      _setSvc('plex', false, false);
       document.getElementById('library-filter').style.display = 'none';
+      document.getElementById('dup-filter').style.display = 'none';
     }
     // Re-render grid if tautulli state changed (so badges appear without reload)
     if (wasEnabled !== tautulliEnabled && allMedia.length > 0) renderGrid();

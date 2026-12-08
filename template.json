@@ -226,5 +226,6 @@
   "settings_seed_hint": "",
   "settings_seed_custom": "",
   "settings_seed_custom_hint": "",
-  "stat_month_count": ""
+  "stat_month_count": "",
+  "settings_jellyfin_beta": ""
 }
